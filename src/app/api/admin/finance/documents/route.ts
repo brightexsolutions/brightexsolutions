@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
+import { forbidUnlessRole } from "@/lib/role-guard";
 import { logAction } from "@/lib/audit";
 import { compressFile, mimeToExt } from "@/lib/compress";
 
@@ -18,20 +19,14 @@ const BUCKET = "finance-docs";
 const DOC_TYPES = ["etims_invoice", "supplier_invoice", "client_receipt", "expense_receipt", "other"] as const;
 const DIRECTIONS = ["income", "expense"] as const;
 
-function allowFinance(user: { app_metadata?: Record<string, unknown> } | null | undefined): boolean {
-  if (!user) return false;
-  const role = user.app_metadata?.app_role as string | undefined;
-  return !role || role === "finance";
-}
 
 export async function GET(request: NextRequest) {
   const limited = await rateLimit(request, "admin");
   if (limited) return limited;
 
   const { data: { user } } = await (await createClient()).auth.getUser();
-  if (!user || !allowFinance(user)) {
-    return NextResponse.json({ error: "Unauthorised" }, { status: user ? 403 : 401 });
-  }
+  if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user, ["finance"]); if (blocked) return blocked;
 
   const supabase = createAdminClient();
   const { searchParams } = new URL(request.url);
@@ -62,9 +57,8 @@ export async function POST(request: NextRequest) {
   if (limited) return limited;
 
   const { data: { user } } = await (await createClient()).auth.getUser();
-  if (!user || !allowFinance(user)) {
-    return NextResponse.json({ error: "Unauthorised" }, { status: user ? 403 : 401 });
-  }
+  if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user, ["finance"]); if (blocked) return blocked;
 
   const supabase = createAdminClient();
 

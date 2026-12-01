@@ -15,6 +15,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { todayIso } from "@/lib/retainer";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 type PaymentRow = { id: string; amount: number; method: string | null; reference: string | null; date: string; confirmation_sent: boolean | null; deleted_at?: string | null };
 type InvoiceRow = {
@@ -33,6 +34,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const today = todayIso();

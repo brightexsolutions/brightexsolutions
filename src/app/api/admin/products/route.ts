@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const ProductSchema = z.object({
   name: z.string().min(1).max(200).trim(),
@@ -35,13 +36,14 @@ export async function GET(request: NextRequest) {
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { searchParams } = new URL(request.url);
   const status = searchParams.get("status");
   const type = searchParams.get("type") ?? "products";
 
   if (type === "trials") {
-    let q = supabase
+    const q = supabase
       .from("product_trials")
       .select("*, products(id, name, slug)")
       .order("created_at", { ascending: false });
@@ -74,6 +76,7 @@ export async function POST(request: NextRequest) {
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const body = await request.json().catch(() => ({}));
   const result = ProductSchema.safeParse(body);

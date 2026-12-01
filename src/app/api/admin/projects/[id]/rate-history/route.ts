@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const RateEntrySchema = z.object({
   monthly_rate: z.number().min(0),
@@ -18,6 +19,7 @@ export async function GET(request: NextRequest, { params }: Params) {
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
 
@@ -38,6 +40,7 @@ export async function POST(request: NextRequest, { params }: Params) {
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id: projectId } = await params;
   const body = await request.json().catch(() => ({}));
@@ -70,6 +73,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id: projectId } = await params;
   const { entry_id } = await request.json().catch(() => ({}));

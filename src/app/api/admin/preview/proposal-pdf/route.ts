@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { generateProposalPdf } from "@/lib/proposal-pdf-helper";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const SAMPLE_PROPOSAL = {
   proposal_number: "PROP-2026-004",
@@ -66,6 +67,7 @@ export async function GET(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const buffer = await generateProposalPdf(SAMPLE_PROPOSAL);
   const bytes = new Uint8Array(buffer);

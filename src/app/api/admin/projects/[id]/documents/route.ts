@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { compressFile, mimeToExt } from "@/lib/compress";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 // DB-backed GET handler: without this Next freezes the response at build
 // time and the route serves stale data forever.
@@ -25,6 +26,7 @@ export async function GET(request: NextRequest, { params }: Params) {
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
 
@@ -51,6 +53,7 @@ export async function POST(request: NextRequest, { params }: Params) {
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id: projectId } = await params;
 
@@ -112,6 +115,7 @@ export async function DELETE(request: NextRequest, { params }: Params) {
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id: projectId } = await params;
   const { doc_id } = await request.json().catch(() => ({}));

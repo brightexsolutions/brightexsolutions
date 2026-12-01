@@ -8,6 +8,7 @@ import { logSystemAction } from "@/lib/audit";
 import { transporter } from "@/lib/mail";
 import { SITE_NAME, BUSINESS_EMAIL, BUSINESS_WEBSITE } from "@/lib/constants";
 import { emailTemplate, emailInfoCard, emailParagraph, emailSignoff } from "@/lib/email-templates";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const UpdateSchema = z.object({
   title: z.string().min(1).max(200).trim().optional(),
@@ -32,6 +33,7 @@ export async function PATCH(
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const body = await request.json().catch(() => ({}));
@@ -100,6 +102,7 @@ export async function DELETE(
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const { error } = await supabase.from("announcements").update({ deleted_at: new Date().toISOString() }).eq("id", id);

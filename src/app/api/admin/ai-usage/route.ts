@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit, getGeminiBudgetStatus } from "@/lib/rate-limit";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 export async function GET(request: NextRequest) {
   const limited = await rateLimit(request, "admin");
@@ -8,6 +9,7 @@ export async function GET(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const supabase = createAdminClient();
   const now = new Date();

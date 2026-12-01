@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { logAction } from "@/lib/audit";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const VALID_STATUSES = ["backlog", "todo", "in_progress", "review", "done"] as const;
 
@@ -24,6 +25,7 @@ export async function GET(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const supabase = createAdminClient();
   const { searchParams } = new URL(request.url);
@@ -57,6 +59,7 @@ export async function POST(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const supabase = createAdminClient();
   const body = await request.json().catch(() => ({}));

@@ -13,6 +13,7 @@ import { callAI, ADMIN_SYSTEM_PROMPT, AI_MODELS, isAIAvailable, GeminiRateLimite
 import { recordAiFailure, recordAiRecovery } from "@/lib/ai-monitor";
 import type { AIProvider } from "@/types";
 import { greetingName } from "@/lib/greeting";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const DraftSchema = z.object({
   kind: z.enum(["invoice_reminder", "lead_followup", "client_checkin"]),
@@ -27,6 +28,7 @@ export async function GET(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const supabase = createAdminClient();
   const { searchParams } = new URL(request.url);
@@ -46,6 +48,7 @@ export async function POST(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const body = await request.json().catch(() => ({}));
   const result = DraftSchema.safeParse(body);

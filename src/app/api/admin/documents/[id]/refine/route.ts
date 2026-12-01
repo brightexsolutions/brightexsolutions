@@ -21,6 +21,7 @@ import { logAction } from "@/lib/audit";
 import { DOCUMENT_COPY_RULES } from "@/lib/document-copy-rules";
 import { isBlockDocument } from "@/lib/document-html/blocks";
 import type { AIProvider } from "@/types";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -42,6 +43,7 @@ export async function POST(request: NextRequest, { params }: Params) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const body = await request.json().catch(() => ({}));

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const ExpenseSchema = z.object({
   description: z.string().min(1).max(300).trim(),
@@ -25,6 +26,7 @@ export async function GET(request: NextRequest) {
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { searchParams } = new URL(request.url);
   const from = searchParams.get("from");
@@ -48,6 +50,7 @@ export async function POST(request: NextRequest) {
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const body = await request.json().catch(() => ({}));
   const result = ExpenseSchema.safeParse(body);

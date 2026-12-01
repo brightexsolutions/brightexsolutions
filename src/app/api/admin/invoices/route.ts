@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { insertNumberedInvoice } from "@/lib/invoice-number";
-import { forbidTeamMember } from "@/lib/role-guard";
+import { forbidTeamMember, forbidUnlessRole } from "@/lib/role-guard";
 
 const LineItemSchema = z.object({
   description: z.string().min(1).max(200).trim(),
@@ -36,10 +36,17 @@ export async function GET(request: NextRequest) {
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user, ["finance", "support"]); if (blocked) return blocked;
 
   const { searchParams } = new URL(request.url);
   const status = searchParams.get("status");
   const client_id = searchParams.get("client_id");
+
+  // Support reaches this through the client panel, one client at a time. The
+  // full invoice book is for the owner and finance.
+  if (!client_id) {
+    const needsClient = forbidUnlessRole(user, ["finance"]); if (needsClient) return needsClient;
+  }
 
   let query = supabase
     .from("invoices")

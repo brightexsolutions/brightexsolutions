@@ -14,6 +14,7 @@ import {
 } from "@/lib/email-templates";
 import { resolveCc } from "@/lib/cc-recipients";
 import { greetingName } from "@/lib/greeting";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 export async function POST(
   request: NextRequest,
@@ -25,6 +26,7 @@ export async function POST(
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
 

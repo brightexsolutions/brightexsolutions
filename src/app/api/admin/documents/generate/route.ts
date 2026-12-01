@@ -25,6 +25,7 @@ import { logAction } from "@/lib/audit";
 import { DOCUMENT_COPY_RULES } from "@/lib/document-copy-rules";
 import { getClientJourneySummary } from "@/lib/client-journey";
 import type { AIProvider } from "@/types";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const GenerateSchema = z.object({
   type: z.enum(["proposal", "agreement", "sop"]),
@@ -54,6 +55,7 @@ export async function POST(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const body = await request.json().catch(() => ({}));
   const result = GenerateSchema.safeParse(body);

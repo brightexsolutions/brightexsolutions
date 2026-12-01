@@ -26,6 +26,7 @@ import { logger } from "@/lib/logger";
 import { callAI, ADMIN_SYSTEM_PROMPT, AI_MODELS, isAIAvailable, GeminiRateLimitedError } from "@/lib/ai";
 import { recordAiFailure, recordAiRecovery } from "@/lib/ai-monitor";
 import type { AIProvider } from "@/types";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const AISchema = z.discriminatedUnion("intent", [
   z.object({
@@ -337,6 +338,7 @@ export async function POST(request: NextRequest) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   let body: unknown;
   try { body = await request.json(); }
@@ -380,7 +382,9 @@ export async function POST(request: NextRequest) {
   }
 
   // ── analyze_logs: augment prompt with recent system_alerts if no raw log pasted
-  let { userPrompt, maxTokens } = buildPrompt(payload);
+  const built = buildPrompt(payload);
+  let userPrompt = built.userPrompt;
+  const maxTokens = built.maxTokens;
 
   if (payload.intent === "analyze_logs" && !payload.logs) {
     const { data: alerts } = await adminSupabase

@@ -3,6 +3,7 @@ import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { transporter, SENDERS, SITE_NAME, SITE_URL } from "@/lib/mail";
 import { rateLimit } from "@/lib/rate-limit";
 import { greetingName, businessContext } from "@/lib/greeting";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 export async function POST(
   request: NextRequest,
@@ -13,6 +14,7 @@ export async function POST(
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const supabase = createAdminClient();
