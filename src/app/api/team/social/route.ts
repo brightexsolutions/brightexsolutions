@@ -2,24 +2,27 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
+import {
+  CaptionSchema,
+  HashtagsSchema,
+  NotesSchema,
+  PlatformsSchema,
+  POST_COLUMNS,
+  getMarketingMember,
+  normaliseHashtags,
+  syncCalendarEvent,
+} from "./shared";
 
 const CreateSchema = z.object({
-  caption: z.string().min(1).max(3000).trim(),
-  platforms: z.array(z.string().max(30)).min(1),
-  hashtags: z.array(z.string().max(100)).optional().default([]),
-  scheduled_at: z.string().datetime().optional(),
-  notes: z.string().max(1000).trim().optional(),
+  caption: CaptionSchema,
+  platforms: PlatformsSchema,
+  hashtags: HashtagsSchema.optional().default([]),
+  scheduled_at: z.string().datetime().nullable().optional(),
+  notes: NotesSchema.optional(),
+  // A marketer can save a draft or send it straight to the owner. Approving
+  // and everything after it is never settable here.
+  status: z.enum(["draft", "pending_approval"]).optional().default("draft"),
 });
-
-async function getMarketingMember(supabase: ReturnType<typeof createAdminClient>, userId: string) {
-  const { data } = await supabase
-    .from("team_members")
-    .select("id, name, role")
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (!data || data.role !== "marketing") return null;
-  return data;
-}
 
 export async function GET(request: NextRequest) {
   const limited = await rateLimit(request, "team");
@@ -32,14 +35,18 @@ export async function GET(request: NextRequest) {
   const member = await getMarketingMember(supabase, user.id);
   if (!member) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
-  // Marketing sees: their own posts (any status) + non-draft posts from others
+  // A marketer sees every post of their own, plus other people's posts once
+  // they have left draft. Other people's drafts, archived posts and deleted
+  // posts stay out.
   const { data, error } = await supabase
     .from("social_posts")
-    .select("id, caption, platforms, hashtags, scheduled_at, status, media_urls, notes, created_at, posted_at, created_by")
-    .or(`created_by.eq.${member.id},status.neq.draft,status.neq.pending_approval`)
+    .select(POST_COLUMNS)
+    .is("deleted_at", null)
+    .neq("status", "archived")
+    .or(`created_by.eq.${member.id},status.in.(pending_approval,approved,posted)`)
     .order("created_at", { ascending: false });
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return NextResponse.json({ error: "Failed to load posts." }, { status: 500 });
   return NextResponse.json({ data, member });
 }
 
@@ -62,10 +69,21 @@ export async function POST(request: NextRequest) {
 
   const { data, error } = await supabase
     .from("social_posts")
-    .insert({ ...result.data, created_by: member.id, status: "draft" })
-    .select()
+    .insert({
+      caption: result.data.caption,
+      platforms: result.data.platforms,
+      hashtags: normaliseHashtags(result.data.hashtags),
+      scheduled_at: result.data.scheduled_at ?? null,
+      notes: result.data.notes || null,
+      status: result.data.status,
+      created_by: member.id,
+    })
+    .select(POST_COLUMNS)
     .single();
 
-  if (error) return NextResponse.json({ error: "Failed to create post." }, { status: 500 });
+  if (error || !data) return NextResponse.json({ error: "Failed to create post." }, { status: 500 });
+
+  if (data.scheduled_at) await syncCalendarEvent(supabase, data);
+
   return NextResponse.json({ data }, { status: 201 });
 }

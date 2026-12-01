@@ -1,536 +1,447 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import {
-  BarChart3, Plus, CheckCircle2, Clock, FileEdit, Eye, Send,
-  Camera, Globe, Users, Video, X, Loader2, Calendar,
-} from "lucide-react";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { CalendarDays, CheckCircle2, List, Loader2, Plus, Search, Send } from "lucide-react";
+import { FirstSteps } from "@/components/team/first-steps";
+import { ScheduleCalendar, type ScheduleItem } from "@/components/team/schedule-calendar";
+import { StatusFilter, type StatusFilterOption } from "@/components/team/status-filter";
 import { cn } from "@/lib/utils";
+import {
+  PLATFORM,
+  PLATFORM_KEYS,
+  STATUS,
+  formatWhen,
+  platformsOf,
+  statusOf,
+  tagsOf,
+  toLocalInput,
+  type Member,
+  type PlatformKey,
+  type Post,
+  type StatusKey,
+} from "./lib";
+import { EMPTY_SEED, PostComposer, type ComposerSeed } from "./post-composer";
+import { PostDetail } from "./post-detail";
 
-const tabs = ["My Drafts", "Pending Approval", "Approved", "Scheduled", "Posted"] as const;
-type Tab = (typeof tabs)[number];
+type Filter = "all" | StatusKey;
+type LoadState = "loading" | "ready" | "forbidden" | "error";
 
-const STATUS_TAB: Record<string, Tab> = {
-  draft: "My Drafts",
-  pending_approval: "Pending Approval",
-  approved: "Approved",
-  scheduled: "Scheduled",
-  posted: "Posted",
+const STATUS_ORDER: StatusKey[] = ["draft", "pending_approval", "approved", "posted"];
+
+const EMPTY_FILTER: Record<Filter, string> = {
+  all: "No posts match.",
+  draft: "No drafts. Everything you have written is already with the reviewer or out.",
+  pending_approval: "Nothing is waiting for approval.",
+  approved: "Nothing is approved and waiting to go out.",
+  posted: "Nothing has been posted yet.",
 };
 
-const STATUS_BADGE: Record<string, { label: string; colour: string }> = {
-  draft:            { label: "Draft",           colour: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300" },
-  pending_approval: { label: "Pending",          colour: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400" },
-  approved:         { label: "Approved",         colour: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400" },
-  scheduled:        { label: "Scheduled",        colour: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400" },
-  posted:           { label: "Posted",           colour: "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400" },
-};
-
-const PLATFORM_ICONS: Record<string, typeof Camera> = {
-  instagram: Camera,
-  facebook: Globe,
-  linkedin: Users,
-  tiktok: Video,
-};
-
-const ALL_PLATFORMS = ["instagram", "facebook", "linkedin", "tiktok"];
-
-type SocialPost = {
-  id: string;
-  caption: string;
-  platforms: string[];
-  hashtags: string[];
-  scheduled_at: string | null;
-  status: string;
-  media_urls: string[] | null;
-  notes: string | null;
-  created_at: string;
-  posted_at: string | null;
-  created_by: string;
-};
-
-type Member = { id: string; name: string; role: string };
-
-const defaultForm = {
-  caption: "",
-  platforms: [] as string[],
-  hashtags: [] as string[],
-  scheduled_at: "",
-  notes: "",
-};
+async function fetchPosts(): Promise<{ state: LoadState; posts: Post[]; member: Member | null }> {
+  try {
+    const res = await fetch("/api/team/social");
+    const json = await res.json().catch(() => ({}));
+    if (res.status === 401 || res.status === 403) return { state: "forbidden", posts: [], member: null };
+    if (!res.ok) return { state: "error", posts: [], member: null };
+    return { state: "ready", posts: json.data ?? [], member: json.member ?? null };
+  } catch {
+    return { state: "error", posts: [], member: null };
+  }
+}
 
 export default function MarketingPage() {
-  const [activeTab, setActiveTab] = useState<Tab>("My Drafts");
-  const [posts, setPosts] = useState<SocialPost[]>([]);
+  const [posts, setPosts] = useState<Post[]>([]);
   const [member, setMember] = useState<Member | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [detailPost, setDetailPost] = useState<SocialPost | null>(null);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [form, setForm] = useState(defaultForm);
-  const [saving, setSaving] = useState(false);
-  const [hashtagInput, setHashtagInput] = useState("");
+  const [loadState, setLoadState] = useState<LoadState>("loading");
+  const [now] = useState(() => Date.now());
+
+  const [filter, setFilter] = useState<Filter>("all");
+  const [platform, setPlatform] = useState<PlatformKey | "all">("all");
+  const [query, setQuery] = useState("");
+  const [view, setView] = useState<"list" | "calendar">("list");
+
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState("");
+  const [composer, setComposer] = useState<{ key: number; open: boolean; seed: ComposerSeed }>({
+    key: 0,
+    open: false,
+    seed: EMPTY_SEED,
+  });
 
   const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/team/social");
-      const json = await res.json();
-      if (res.ok) {
-        setPosts(json.data ?? []);
-        setMember(json.member ?? null);
-      }
-    } finally {
-      setLoading(false);
-    }
+    const result = await fetchPosts();
+    setPosts(result.posts);
+    setMember(result.member);
+    setLoadState(result.state);
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
-
-  const myPosts = posts.filter((p) => p.created_by === member?.id);
-  const counts = {
-    "My Drafts": posts.filter((p) => p.status === "draft" && p.created_by === member?.id).length,
-    "Pending Approval": posts.filter((p) => p.status === "pending_approval").length,
-    "Approved": posts.filter((p) => p.status === "approved").length,
-    "Scheduled": posts.filter((p) => p.status === "scheduled").length,
-    "Posted": posts.filter((p) => p.status === "posted").length,
-  };
-
-  function getTabPosts(tab: Tab): SocialPost[] {
-    if (tab === "My Drafts") return posts.filter((p) => p.status === "draft" && p.created_by === member?.id);
-    const statusKey = Object.entries(STATUS_TAB).find(([, t]) => t === tab)?.[0];
-    return statusKey ? posts.filter((p) => p.status === statusKey) : [];
-  }
-
-  async function handleSubmitForApproval(post: SocialPost) {
-    const res = await fetch(`/api/team/social/${post.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "pending_approval" }),
+  useEffect(() => {
+    let cancelled = false;
+    fetchPosts().then((result) => {
+      if (cancelled) return;
+      setPosts(result.posts);
+      setMember(result.member);
+      setLoadState(result.state);
     });
-    if (res.ok) {
-      const json = await res.json();
-      setPosts((prev) => prev.map((p) => p.id === post.id ? { ...p, ...json.data } : p));
-      setDetailPost((d) => d?.id === post.id ? { ...d, status: "pending_approval" } : d);
-    }
-  }
+    return () => { cancelled = true; };
+  }, []);
 
-  async function handleMarkPosted(post: SocialPost) {
-    const res = await fetch(`/api/team/social/${post.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: "posted", posted_at: new Date().toISOString() }),
+  const isOwn = useCallback((post: Post) => !!member && post.created_by === member.id, [member]);
+
+  // Platform and search narrow everything, including the counts on the pills,
+  // so the numbers always describe what the list below can show.
+  const narrowed = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return posts.filter((post) => {
+      if (platform !== "all" && !platformsOf(post).includes(platform)) return false;
+      if (!q) return true;
+      return (
+        post.caption.toLowerCase().includes(q) ||
+        tagsOf(post).some((t) => t.toLowerCase().includes(q.replace(/^#/, "")))
+      );
     });
-    if (res.ok) {
-      const json = await res.json();
-      setPosts((prev) => prev.map((p) => p.id === post.id ? { ...p, ...json.data } : p));
-      setDetailPost((d) => d?.id === post.id ? { ...d, status: "posted" } : d);
-    }
-  }
+  }, [posts, platform, query]);
 
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      const res = await fetch("/api/team/social", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...form,
-          scheduled_at: form.scheduled_at || undefined,
-        }),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        setPosts((prev) => [json.data, ...prev]);
-        setCreateOpen(false);
-        setForm(defaultForm);
-      }
-    } finally {
-      setSaving(false);
-    }
-  }
+  const options: StatusFilterOption<Filter>[] = [
+    { value: "all", label: "All", count: narrowed.length },
+    ...STATUS_ORDER.map((key) => ({
+      value: key as Filter,
+      label: key === "draft" ? "Drafts" : STATUS[key].label,
+      count: narrowed.filter((p) => statusOf(p) === key).length,
+      dot: STATUS[key].dot,
+    })),
+  ];
 
-  function togglePlatform(p: string) {
-    setForm((f) => ({
-      ...f,
-      platforms: f.platforms.includes(p) ? f.platforms.filter((x) => x !== p) : [...f.platforms, p],
+  const visible = filter === "all" ? narrowed : narrowed.filter((p) => statusOf(p) === filter);
+  const detailPost = posts.find((p) => p.id === detailId) ?? null;
+
+  const isOverdue = (post: Post) =>
+    statusOf(post) === "approved" && !!post.scheduled_at && new Date(post.scheduled_at).getTime() < now;
+
+  const calendarItems: ScheduleItem[] = visible
+    .filter((p) => p.scheduled_at || p.posted_at)
+    .map((p) => ({
+      id: p.id,
+      at: new Date((p.scheduled_at ?? p.posted_at) as string),
+      title: p.caption,
+      meta: platformsOf(p).map((k) => PLATFORM[k].label).join(", "),
+      dot: STATUS[statusOf(p)].dot,
+      tag: STATUS[statusOf(p)].label,
     }));
+  const undated = visible.filter((p) => !p.scheduled_at && !p.posted_at).length;
+
+  function openComposer(seed: ComposerSeed) {
+    setDetailId(null);
+    setComposer((c) => ({ key: c.key + 1, open: true, seed }));
   }
 
-  function addHashtag() {
-    const tag = hashtagInput.replace(/^#/, "").trim();
-    if (tag && !form.hashtags.includes(tag)) {
-      setForm((f) => ({ ...f, hashtags: [...f.hashtags, tag] }));
+  function seedFrom(post: Post, asCopy: boolean): ComposerSeed {
+    return {
+      id: asCopy ? undefined : post.id,
+      caption: post.caption,
+      platforms: platformsOf(post),
+      tags: tagsOf(post),
+      // A copy starts undated: reusing the old slot is rarely what you want.
+      scheduledLocal: asCopy ? "" : toLocalInput(post.scheduled_at),
+      notes: asCopy ? "" : post.notes ?? "",
+    };
+  }
+
+  function handleSaved(saved: Post, wasEdit: boolean) {
+    setPosts((prev) => (wasEdit ? prev.map((p) => (p.id === saved.id ? saved : p)) : [saved, ...prev]));
+    // Make sure the post just saved is on screen, whatever filter was active.
+    if (filter !== "all" && filter !== statusOf(saved)) setFilter(statusOf(saved));
+  }
+
+  async function changeStatus(post: Post, status: StatusKey) {
+    setBusyId(post.id);
+    setActionError("");
+    try {
+      const res = await fetch(`/api/team/social/${post.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.data) {
+        setActionError(json.error ?? "That did not work. Try again.");
+        return;
+      }
+      setPosts((prev) => prev.map((p) => (p.id === post.id ? (json.data as Post) : p)));
+    } catch {
+      setActionError("Network error. Check your connection and try again.");
+    } finally {
+      setBusyId(null);
     }
-    setHashtagInput("");
   }
 
-  const tabPosts = getTabPosts(activeTab);
-  const _ = myPosts.length; // ensure myPosts is not tree-shaken
+  async function deletePost(post: Post) {
+    setBusyId(post.id);
+    setActionError("");
+    try {
+      const res = await fetch(`/api/team/social/${post.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        setActionError(json.error ?? "Could not delete the draft.");
+        return;
+      }
+      setPosts((prev) => prev.filter((p) => p.id !== post.id));
+      setDetailId(null);
+    } catch {
+      setActionError("Network error. Check your connection and try again.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const newPostButton = (label: string) => (
+    <button
+      type="button"
+      onClick={() => openComposer(EMPTY_SEED)}
+      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-sm bg-brand-gold text-brand-navy font-semibold text-sm hover:bg-brand-gold-hover transition-colors whitespace-nowrap"
+    >
+      <Plus size={15} /> {label}
+    </button>
+  );
 
   return (
     <div className="space-y-5">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-foreground">Content Calendar</h1>
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="font-display text-2xl font-bold text-foreground">Content</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Draft posts, submit for approval, and track scheduled content.
+            Write posts, send them for approval, and keep track of what goes out when.
           </p>
         </div>
-        <button
-          onClick={() => setCreateOpen(true)}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-sm bg-brand-gold text-brand-navy font-semibold text-sm hover:bg-brand-gold-hover transition-colors"
-        >
-          <Plus size={15} /> New Draft
-        </button>
+        {loadState === "ready" && posts.length > 0 && <div className="shrink-0">{newPostButton("New post")}</div>}
       </div>
 
-      {/* Quick stats */}
-      <div className="grid grid-cols-3 sm:grid-cols-5 gap-3">
-        {[
-          { label: "My Drafts", key: "My Drafts" as Tab, icon: FileEdit, colour: "text-slate-500" },
-          { label: "Pending", key: "Pending Approval" as Tab, icon: Clock, colour: "text-amber-500" },
-          { label: "Approved", key: "Approved" as Tab, icon: CheckCircle2, colour: "text-emerald-500" },
-          { label: "Scheduled", key: "Scheduled" as Tab, icon: Calendar, colour: "text-blue-500" },
-          { label: "Posted", key: "Posted" as Tab, icon: BarChart3, colour: "text-purple-500" },
-        ].map((s) => (
+      {loadState === "loading" && (
+        <div className="rounded-sm border border-border bg-card py-14 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+          <Loader2 size={15} className="animate-spin" /> Loading your posts
+        </div>
+      )}
+
+      {loadState === "forbidden" && (
+        <div className="rounded-sm border border-border bg-card p-6">
+          <p className="text-sm font-semibold text-foreground">This account is not set up for marketing.</p>
+          <p className="text-sm text-muted-foreground mt-1">
+            Sign in with your marketing account, or ask the admin to give this one the marketing role.
+          </p>
+        </div>
+      )}
+
+      {loadState === "error" && (
+        <div className="rounded-sm border border-border bg-card p-6">
+          <p className="text-sm font-semibold text-foreground">Could not load your posts.</p>
           <button
-            key={s.key}
-            onClick={() => setActiveTab(s.key)}
-            className={cn(
-              "rounded-sm border p-3 text-left transition-colors",
-              activeTab === s.key
-                ? "border-brand-gold/40 bg-brand-gold/5"
-                : "border-border bg-card hover:border-brand-gold/20"
-            )}
+            type="button"
+            onClick={() => { setLoadState("loading"); void load(); }}
+            className="mt-3 px-3 py-1.5 rounded-sm border border-border text-sm font-medium hover:bg-muted transition-colors"
           >
-            <div className="flex items-center gap-1.5 mb-1">
-              <s.icon size={13} className={s.colour} />
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{s.label}</p>
-            </div>
-            <p className="text-xl font-display font-bold text-foreground">{counts[s.key]}</p>
+            Try again
           </button>
-        ))}
-      </div>
+        </div>
+      )}
 
-      {/* Tabs */}
-      <div className="flex gap-1 border-b border-border overflow-x-auto">
-        {tabs.map((tab) => (
-          <button
-            key={tab}
-            onClick={() => setActiveTab(tab)}
-            className={cn(
-              "px-4 py-2.5 text-sm font-medium transition-colors border-b-2 -mb-px whitespace-nowrap",
-              activeTab === tab
-                ? "border-brand-gold text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {tab}
-            {counts[tab] > 0 && (
-              <span className="ml-1.5 px-1.5 py-0.5 rounded-full bg-muted text-[10px] font-semibold text-muted-foreground">
-                {counts[tab]}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
+      {loadState === "ready" && posts.length === 0 && (
+        <FirstSteps
+          title={member?.name ? `Welcome, ${member.name.split(" ")[0]}` : "Welcome"}
+          intro="This is where Brightex social posts are written, approved and tracked. Nothing is published from here: you post on each platform yourself once a post is approved."
+          steps={[
+            { title: "Write a post", body: "Pick the platforms, write the caption and hashtags, and give it a date if you have one." },
+            { title: "Submit it for review", body: "It moves to In review until it is approved. You can withdraw it to make changes." },
+            { title: "Post it and tick it off", body: "Once it is Ready to post, copy the caption, publish it, then mark it as posted." },
+          ]}
+          action={newPostButton("Write your first post")}
+        />
+      )}
 
-      {/* Post list */}
-      <div className="rounded-sm border border-border bg-card overflow-hidden">
-        {loading ? (
-          <div className="py-12 text-center text-muted-foreground text-sm">Loading…</div>
-        ) : tabPosts.length === 0 ? (
-          <div className="py-12 text-center">
-            <BarChart3 size={32} className="mx-auto mb-3 opacity-20 text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">
-              {activeTab === "My Drafts" ? "No drafts yet. Create your first post above." : `No ${activeTab.toLowerCase()} posts.`}
-            </p>
-          </div>
-        ) : (
-          <div className="divide-y divide-border">
-            {tabPosts.map((post) => {
-              const badge = STATUS_BADGE[post.status];
-              const isOwn = post.created_by === member?.id;
-              return (
-                <div key={post.id} className="flex items-center gap-3 px-5 py-3.5 hover:bg-muted/30 transition-colors group">
-                  {/* Platform icons */}
-                  <div className="flex gap-0.5 shrink-0">
-                    {(post.platforms ?? []).slice(0, 3).map((p) => {
-                      const Icon = PLATFORM_ICONS[p];
-                      return Icon ? <Icon key={p} size={13} className="text-muted-foreground" /> : null;
-                    })}
-                  </div>
+      {loadState === "ready" && posts.length > 0 && (
+        <>
+          <StatusFilter options={options} value={filter} onChange={setFilter} label="Filter posts by status" />
 
-                  {/* Caption preview: click to open detail */}
-                  <button
-                    onClick={() => setDetailPost(post)}
-                    className="flex-1 min-w-0 text-left"
-                  >
-                    <p className="text-sm text-foreground truncate">{post.caption}</p>
-                    <p className="text-[11px] text-muted-foreground mt-0.5">
-                      {post.scheduled_at
-                        ? `Scheduled ${new Date(post.scheduled_at).toLocaleDateString("en-KE", { day: "2-digit", month: "short" })}`
-                        : new Date(post.created_at).toLocaleDateString("en-KE", { day: "2-digit", month: "short" })}
-                      {post.hashtags?.length ? ` · ${post.hashtags.length} tags` : ""}
-                    </p>
-                  </button>
-
-                  {/* Status badge */}
-                  <span className={cn("shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold hidden sm:block", badge?.colour)}>
-                    {badge?.label}
-                  </span>
-
-                  {/* Actions */}
-                  <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <button onClick={() => setDetailPost(post)} className="p-1.5 rounded-sm hover:bg-muted text-muted-foreground hover:text-foreground">
-                      <Eye size={13} />
-                    </button>
-                    {isOwn && post.status === "draft" && (
-                      <button
-                        onClick={() => void handleSubmitForApproval(post)}
-                        className="p-1.5 rounded-sm hover:bg-muted text-muted-foreground hover:text-brand-gold"
-                        title="Submit for approval"
-                      >
-                        <Send size={13} />
-                      </button>
-                    )}
-                    {post.status === "approved" && (
-                      <button
-                        onClick={() => void handleMarkPosted(post)}
-                        className="p-1.5 rounded-sm hover:bg-muted text-muted-foreground hover:text-emerald-500"
-                        title="Mark as posted"
-                      >
-                        <CheckCircle2 size={13} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* ── Detail Sheet ── */}
-      <Sheet open={!!detailPost} onOpenChange={(o) => !o && setDetailPost(null)}>
-        <SheetContent className="w-full sm:max-w-2xl overflow-y-auto">
-          {detailPost && (() => {
-            const badge = STATUS_BADGE[detailPost.status];
-            const isOwn = detailPost.created_by === member?.id;
-            return (
-              <>
-                <SheetHeader className="mb-5">
-                  <SheetTitle className="flex items-center gap-2 text-base font-display">
-                    <BarChart3 size={16} className="text-brand-gold" />
-                    Post Detail
-                    <span className={cn("ml-auto text-[10px] px-2 py-0.5 rounded-full font-semibold", badge?.colour)}>
-                      {badge?.label}
-                    </span>
-                  </SheetTitle>
-                </SheetHeader>
-
-                {/* Caption */}
-                <div className="mb-5">
-                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">Caption</p>
-                  <p className="text-sm text-foreground leading-relaxed whitespace-pre-wrap">{detailPost.caption}</p>
-                </div>
-
-                {/* Platforms */}
-                {detailPost.platforms?.length > 0 && (
-                  <div className="mb-5">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">Platforms</p>
-                    <div className="flex gap-2 flex-wrap">
-                      {detailPost.platforms.map((p) => {
-                        const Icon = PLATFORM_ICONS[p];
-                        return (
-                          <span key={p} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm border border-border bg-muted text-xs capitalize">
-                            {Icon && <Icon size={12} />} {p}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Hashtags */}
-                {detailPost.hashtags?.length > 0 && (
-                  <div className="mb-5">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">Hashtags</p>
-                    <div className="flex gap-1.5 flex-wrap">
-                      {detailPost.hashtags.map((h) => (
-                        <span key={h} className="text-xs px-2 py-0.5 rounded-full bg-brand-gold/10 text-brand-gold border border-brand-gold/20">
-                          #{h}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Schedule & dates */}
-                <div className="mb-5 text-xs space-y-1.5 text-muted-foreground">
-                  <div className="flex justify-between">
-                    <span>Created</span>
-                    <span>{new Date(detailPost.created_at).toLocaleString("en-KE", { day: "2-digit", month: "short", year: "numeric" })}</span>
-                  </div>
-                  {detailPost.scheduled_at && (
-                    <div className="flex justify-between">
-                      <span>Scheduled for</span>
-                      <span>{new Date(detailPost.scheduled_at).toLocaleString("en-KE", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
-                    </div>
-                  )}
-                  {detailPost.posted_at && (
-                    <div className="flex justify-between">
-                      <span>Posted at</span>
-                      <span>{new Date(detailPost.posted_at).toLocaleString("en-KE", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Notes */}
-                {detailPost.notes && (
-                  <div className="mb-5">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">Notes / Report</p>
-                    <p className="text-sm text-muted-foreground bg-muted/40 rounded-sm p-3 border border-border leading-relaxed">
-                      {detailPost.notes}
-                    </p>
-                  </div>
-                )}
-
-                {/* Actions */}
-                <div className="flex flex-col gap-2 pt-3 border-t border-border">
-                  {isOwn && detailPost.status === "draft" && (
-                    <button
-                      onClick={() => void handleSubmitForApproval(detailPost)}
-                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-sm bg-brand-gold text-brand-navy font-semibold text-sm hover:bg-brand-gold-hover transition-colors"
-                    >
-                      <Send size={14} /> Submit for Approval
-                    </button>
-                  )}
-                  {detailPost.status === "approved" && (
-                    <button
-                      onClick={() => void handleMarkPosted(detailPost)}
-                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-sm bg-emerald-600 text-white font-semibold text-sm hover:bg-emerald-700 transition-colors"
-                    >
-                      <CheckCircle2 size={14} /> Mark as Posted
-                    </button>
-                  )}
-                </div>
-              </>
-            );
-          })()}
-        </SheetContent>
-      </Sheet>
-
-      {/* ── Create Post Dialog ── */}
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>New Draft Post</DialogTitle>
-          </DialogHeader>
-          <form onSubmit={handleCreate} className="space-y-4 mt-2">
-            <div className="space-y-1.5">
-              <Label>Caption *</Label>
-              <Textarea
-                placeholder="Write your caption here…"
-                rows={4}
-                value={form.caption}
-                onChange={(e) => setForm((f) => ({ ...f, caption: e.target.value }))}
-                required
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-40">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search captions and hashtags"
+                aria-label="Search captions and hashtags"
+                className="w-full h-9 rounded-sm border border-border bg-card pl-9 pr-3 text-sm text-foreground placeholder:text-muted-foreground outline-none focus-visible:border-brand-gold/60"
               />
             </div>
-
-            <div className="space-y-1.5">
-              <Label>Platforms *</Label>
-              <div className="flex gap-2 flex-wrap">
-                {ALL_PLATFORMS.map((p) => {
-                  const Icon = PLATFORM_ICONS[p];
-                  const selected = form.platforms.includes(p);
-                  return (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => togglePlatform(p)}
-                      className={cn(
-                        "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm border text-xs font-medium transition-colors capitalize",
-                        selected
-                          ? "border-brand-gold bg-brand-gold/10 text-brand-gold"
-                          : "border-border text-muted-foreground hover:border-brand-gold/40"
-                      )}
-                    >
-                      {Icon && <Icon size={12} />} {p}
-                    </button>
-                  );
-                })}
-              </div>
+            <select
+              value={platform}
+              onChange={(e) => setPlatform(e.target.value as PlatformKey | "all")}
+              aria-label="Filter by platform"
+              className="h-9 rounded-sm border border-border bg-card px-2.5 text-sm text-foreground outline-none focus-visible:border-brand-gold/60"
+            >
+              <option value="all">All platforms</option>
+              {PLATFORM_KEYS.map((p) => (
+                <option key={p} value={p}>{PLATFORM[p].label}</option>
+              ))}
+            </select>
+            <div className="inline-flex rounded-sm border border-border p-0.5 bg-card" role="group" aria-label="View">
+              {([
+                { key: "list", label: "List", icon: List },
+                { key: "calendar", label: "Calendar", icon: CalendarDays },
+              ] as const).map((v) => (
+                <button
+                  key={v.key}
+                  type="button"
+                  aria-pressed={view === v.key}
+                  onClick={() => setView(v.key)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[3px] text-xs font-medium transition-colors",
+                    view === v.key ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <v.icon size={13} /> {v.label}
+                </button>
+              ))}
             </div>
+          </div>
 
-            <div className="space-y-1.5">
-              <Label>Hashtags</Label>
-              <div className="flex gap-2">
-                <Input
-                  placeholder="Add hashtag (without #)"
-                  value={hashtagInput}
-                  onChange={(e) => setHashtagInput(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addHashtag(); } }}
-                />
-                <button type="button" onClick={addHashtag} className="px-3 rounded-sm border border-border hover:bg-muted text-sm">Add</button>
-              </div>
-              {form.hashtags.length > 0 && (
-                <div className="flex gap-1.5 flex-wrap mt-1.5">
-                  {form.hashtags.map((h) => (
-                    <span key={h} className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-brand-gold/10 text-brand-gold border border-brand-gold/20">
-                      #{h}
-                      <button type="button" onClick={() => setForm((f) => ({ ...f, hashtags: f.hashtags.filter((x) => x !== h) }))}>
-                        <X size={10} />
-                      </button>
-                    </span>
-                  ))}
-                </div>
+          {actionError && !detailPost && (
+            <p role="alert" className="text-sm text-red-500">{actionError}</p>
+          )}
+
+          {view === "calendar" ? (
+            <div className="space-y-2">
+              <ScheduleCalendar
+                items={calendarItems}
+                onSelect={(id) => { setActionError(""); setDetailId(id); }}
+                onCreateOn={(day) => {
+                  const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 9, 0);
+                  openComposer({ ...EMPTY_SEED, scheduledLocal: toLocalInput(at.toISOString()) });
+                }}
+                createLabel="Add post"
+              />
+              {undated > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  {undated} {undated === 1 ? "post has" : "posts have"} no date and {undated === 1 ? "is" : "are"} not
+                  on the calendar.{" "}
+                  <button type="button" onClick={() => setView("list")} className="font-medium text-foreground underline underline-offset-2">
+                    See the list
+                  </button>
+                </p>
               )}
             </div>
+          ) : (
+            <div className="rounded-sm border border-border bg-card overflow-hidden">
+              {visible.length === 0 ? (
+                <div className="py-12 px-6 text-center">
+                  <p className="text-sm text-muted-foreground">
+                    {query || platform !== "all" ? "No posts match your search and filters." : EMPTY_FILTER[filter]}
+                  </p>
+                  {(query || platform !== "all" || filter !== "all") && (
+                    <button
+                      type="button"
+                      onClick={() => { setQuery(""); setPlatform("all"); setFilter("all"); }}
+                      className="mt-3 text-sm font-medium text-foreground underline underline-offset-2"
+                    >
+                      Show all posts
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <ul className="divide-y divide-border">
+                  {visible.map((post) => {
+                    const status = statusOf(post);
+                    const own = isOwn(post);
+                    const busy = busyId === post.id;
+                    const overdue = isOverdue(post);
+                    return (
+                      <li key={post.id} className="flex items-center gap-3 px-4 sm:px-5 py-3.5 hover:bg-muted/30 transition-colors">
+                        <button
+                          type="button"
+                          onClick={() => { setActionError(""); setDetailId(post.id); }}
+                          className="flex-1 min-w-0 text-left"
+                        >
+                          <span className="flex items-center gap-2 flex-wrap">
+                            <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-semibold", STATUS[status].badge)}>
+                              {STATUS[status].label}
+                            </span>
+                            {overdue && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400">
+                                Overdue
+                              </span>
+                            )}
+                            <span className="flex items-center gap-1 text-muted-foreground">
+                              {platformsOf(post).map((p) => {
+                                const Icon = PLATFORM[p].icon;
+                                return <Icon key={p} size={13} aria-label={PLATFORM[p].label} />;
+                              })}
+                            </span>
+                          </span>
+                          <span className="mt-1.5 text-sm text-foreground line-clamp-2 sm:line-clamp-1">{post.caption}</span>
+                          <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                            {status === "posted" && post.posted_at
+                              ? `Posted ${formatWhen(post.posted_at)}`
+                              : post.scheduled_at
+                                ? `Goes out ${formatWhen(post.scheduled_at)}`
+                                : "No date set"}
+                            {!own && " · by a teammate"}
+                          </span>
+                        </button>
 
-            <div className="space-y-1.5">
-              <Label>Schedule Date / Time (optional)</Label>
-              <Input
-                type="datetime-local"
-                value={form.scheduled_at}
-                onChange={(e) => setForm((f) => ({ ...f, scheduled_at: e.target.value }))}
-              />
+                        {own && status === "draft" && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void changeStatus(post, "pending_approval")}
+                            aria-label="Submit for review"
+                            className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-sm border border-border text-xs font-medium text-foreground hover:border-brand-gold/50 hover:bg-brand-gold/5 transition-colors disabled:opacity-50"
+                          >
+                            {busy ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+                            <span className="hidden sm:inline">Submit</span>
+                          </button>
+                        )}
+                        {status === "approved" && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void changeStatus(post, "posted")}
+                            aria-label="Mark as posted"
+                            className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-sm border border-border text-xs font-medium text-foreground hover:border-emerald-500/50 hover:bg-emerald-500/5 transition-colors disabled:opacity-50"
+                          >
+                            {busy ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
+                            <span className="hidden sm:inline">Mark posted</span>
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
+          )}
+        </>
+      )}
 
-            <div className="space-y-1.5">
-              <Label>Notes (optional)</Label>
-              <Textarea
-                placeholder="Any context or reporting notes…"
-                rows={2}
-                value={form.notes}
-                onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
-              />
-            </div>
+      <PostDetail
+        key={detailId ?? "none"}
+        post={detailPost}
+        isOwn={detailPost ? isOwn(detailPost) : false}
+        busy={!!detailPost && busyId === detailPost.id}
+        error={actionError}
+        onClose={() => { setDetailId(null); setActionError(""); }}
+        onEdit={(post) => openComposer(seedFrom(post, false))}
+        onDuplicate={(post) => openComposer(seedFrom(post, true))}
+        onDelete={(post) => void deletePost(post)}
+        onStatus={(post, status) => void changeStatus(post, status)}
+      />
 
-            <div className="flex gap-3 pt-2">
-              <button type="button" onClick={() => setCreateOpen(false)} className="flex-1 px-4 py-2 rounded-sm border border-border text-sm font-medium hover:bg-muted">
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={saving || form.platforms.length === 0}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-sm bg-brand-gold text-brand-navy font-semibold text-sm hover:bg-brand-gold-hover disabled:opacity-50"
-              >
-                {saving && <Loader2 size={13} className="animate-spin" />}
-                Save Draft
-              </button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <PostComposer
+        key={composer.key}
+        open={composer.open}
+        onOpenChange={(open) => setComposer((c) => ({ ...c, open }))}
+        seed={composer.seed}
+        onSaved={handleSaved}
+      />
     </div>
   );
 }
