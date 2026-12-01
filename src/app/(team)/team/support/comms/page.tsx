@@ -1,302 +1,174 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import {
-  MessageSquare, Mail, Phone, Calendar, Plus, Loader2, Search, ChevronDown,
-} from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { MessageSquare, Plus, Search } from "lucide-react";
+import { FirstSteps } from "@/components/team/first-steps";
+import { PageState, controlClass, primaryButton } from "@/components/team/form";
+import { StatusFilter, type StatusFilterOption } from "@/components/team/status-filter";
 import { cn } from "@/lib/utils";
+import { COMM_TYPE, COMM_TYPES, fetchList, type Client, type Comm, type CommType, type LoadState } from "../lib";
+import { LogContactDialog } from "../log-contact-dialog";
 
-type Comm = {
-  id: string;
-  type: string;
-  subject: string | null;
-  body: string | null;
-  direction: string;
-  sent_at: string;
-  status: string;
-  clients: { id: string; name: string; company: string | null } | null;
-};
+type Filter = "all" | CommType;
 
-type Client = { id: string; name: string; company: string | null };
-
-const TYPE_CONFIG: Record<string, { label: string; icon: typeof MessageSquare; colour: string }> = {
-  email:    { label: "Email",    icon: Mail,           colour: "text-blue-500" },
-  whatsapp: { label: "WhatsApp", icon: MessageSquare,  colour: "text-green-500" },
-  call:     { label: "Call",     icon: Phone,          colour: "text-purple-500" },
-  meeting:  { label: "Meeting",  icon: Calendar,       colour: "text-amber-500" },
-};
-
-const COMM_TYPES = ["email", "whatsapp", "call", "meeting"] as const;
+function dayLabel(iso: string, today: Date) {
+  const d = new Date(iso);
+  const days = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return d.toLocaleDateString("en-KE", { weekday: "long", day: "numeric", month: "long", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+}
 
 export default function SupportCommsPage() {
+  const [today] = useState(() => new Date());
   const [comms, setComms] = useState<Comm[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState("all");
-  const [createOpen, setCreateOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [form, setForm] = useState({
-    client_id: "",
-    type: "call" as typeof COMM_TYPES[number],
-    direction: "in" as "in" | "out",
-    subject: "",
-    body: "",
-  });
+  const [loadState, setLoadState] = useState<LoadState>("loading");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [query, setQuery] = useState("");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [logging, setLogging] = useState(false);
 
-  const load = useCallback(async () => {
-    try {
-      const [commsRes, clientsRes] = await Promise.all([
-        fetch("/api/admin/communications"),
-        fetch("/api/admin/clients"),
-      ]);
-      const [commsJson, clientsJson] = await Promise.all([commsRes.json(), clientsRes.json()]);
-      if (commsRes.ok) setComms(commsJson.data ?? []);
-      if (clientsRes.ok) setClients(clientsJson.data ?? []);
-    } finally {
-      setLoading(false);
-    }
+  const fetchBoth = useCallback(async () => {
+    const [m, c] = await Promise.all([fetchList<Comm>("/api/admin/communications"), fetchList<Client>("/api/admin/clients")]);
+    return { state: m.state, comms: m.rows, clients: c.rows };
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let cancelled = false;
+    fetchBoth().then((result) => {
+      if (cancelled) return;
+      setComms(result.comms);
+      setClients(result.clients);
+      setLoadState(result.state);
+    });
+    return () => { cancelled = true; };
+  }, [fetchBoth]);
 
-  const filtered = comms.filter((c) => {
-    if (typeFilter !== "all" && c.type !== typeFilter) return false;
-    if (!search) return true;
-    const q = search.toLowerCase();
-    return (
-      c.clients?.name?.toLowerCase().includes(q) ||
-      c.subject?.toLowerCase().includes(q) ||
-      c.body?.toLowerCase().includes(q)
-    );
-  });
-
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      const res = await fetch("/api/admin/communications", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...form,
-          client_id: form.client_id || undefined,
-        }),
-      });
-      if (res.ok) {
-        const json = await res.json();
-        setComms((prev) => [json.data, ...prev]);
-        setCreateOpen(false);
-        setForm({ client_id: "", type: "call", direction: "in", subject: "", body: "" });
-      }
-    } finally {
-      setSaving(false);
-    }
+  async function reload() {
+    const result = await fetchBoth();
+    setComms(result.comms);
+    setClients(result.clients);
+    setLoadState(result.state);
   }
 
+  const q = query.trim().toLowerCase();
+  const narrowed = comms.filter(
+    (c) =>
+      !q ||
+      (c.clients?.name ?? "").toLowerCase().includes(q) ||
+      (c.clients?.company ?? "").toLowerCase().includes(q) ||
+      (c.subject ?? "").toLowerCase().includes(q) ||
+      (c.body ?? "").toLowerCase().includes(q)
+  );
+  const options: StatusFilterOption<Filter>[] = [
+    { value: "all", label: "All", count: narrowed.length },
+    ...COMM_TYPES.map((t) => ({ value: t as Filter, label: COMM_TYPE[t].label, count: narrowed.filter((c) => c.type === t).length, dot: COMM_TYPE[t].dot })),
+  ];
+  const visible = (filter === "all" ? narrowed : narrowed.filter((c) => c.type === filter))
+    .slice()
+    .sort((a, b) => b.sent_at.localeCompare(a.sent_at));
+
+  // Group under day headings so the log reads as a timeline.
+  const groups: { label: string; rows: Comm[] }[] = [];
+  for (const comm of visible) {
+    const label = dayLabel(comm.sent_at, today);
+    const last = groups[groups.length - 1];
+    if (last && last.label === label) last.rows.push(comm);
+    else groups.push({ label, rows: [comm] });
+  }
+
+  const logButton = (text: string) => (
+    <button type="button" onClick={() => setLogging(true)} className={cn(primaryButton, "shrink-0")}>
+      <Plus size={15} /> {text}
+    </button>
+  );
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-foreground">Communications</h1>
-          <p className="text-sm text-muted-foreground mt-1">Log calls, meetings, emails, and WhatsApp interactions.</p>
+    <div className="space-y-5">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="font-display text-2xl font-bold text-foreground">Contact log</h1>
+          <p className="text-sm text-muted-foreground mt-1">Every call, message, email and meeting with a client, newest first.</p>
         </div>
-        <button
-          onClick={() => setCreateOpen(true)}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-sm bg-brand-gold text-brand-navy font-semibold text-sm hover:bg-brand-gold-hover transition-colors shrink-0"
-        >
-          <Plus size={15} /> Log Comm
-        </button>
+        {loadState === "ready" && comms.length > 0 && logButton("Log a contact")}
       </div>
 
-      {/* Filters */}
-      <div className="flex gap-2 flex-col sm:flex-row">
-        <div className="relative flex-1">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by client, subject or message…"
-            className="w-full pl-9 pr-4 py-2.5 rounded-sm border border-input bg-background text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-          />
-        </div>
-        <div className="relative">
-          <select
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            className="appearance-none pl-3 pr-8 py-2.5 rounded-sm border border-input bg-background text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
-          >
-            <option value="all">All types</option>
-            {COMM_TYPES.map((t) => (
-              <option key={t} value={t}>{TYPE_CONFIG[t].label}</option>
-            ))}
-          </select>
-          <ChevronDown size={13} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
-        </div>
-      </div>
-
-      {/* List */}
-      <div className="rounded-sm border border-border bg-card overflow-hidden">
-        {loading ? (
-          <div className="py-12 text-center text-sm text-muted-foreground">Loading communications…</div>
-        ) : filtered.length === 0 ? (
-          <div className="py-12 text-center">
-            <MessageSquare size={32} className="mx-auto mb-3 opacity-20 text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">No communications found.</p>
+      {loadState !== "ready" ? (
+        <PageState state={loadState} what="the contact log" role="support" onRetry={() => { setLoadState("loading"); void reload(); }} />
+      ) : comms.length === 0 ? (
+        <FirstSteps
+          title="Nothing logged yet"
+          intro="The contact log is the shared memory of the support desk: whoever picks up next can see what was said last time."
+          steps={[
+            { title: "Log it straight after", body: "Finished a call or a WhatsApp chat? Record it while it is fresh." },
+            { title: "Say what happens next", body: "Note what was agreed and who is doing what, not only that you spoke." },
+            { title: "Find it later", body: "Search by client or by any word in the notes." },
+          ]}
+          action={logButton("Log the first contact")}
+        />
+      ) : (
+        <>
+          <StatusFilter options={options} value={filter} onChange={setFilter} label="Filter by type of contact" />
+          <div className="relative">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search by client, summary or notes" aria-label="Search the contact log" className={cn(controlClass, "pl-9 bg-card")} />
           </div>
-        ) : (
-          <div className="divide-y divide-border">
-            {filtered.map((comm) => {
-              const typeConf = TYPE_CONFIG[comm.type];
-              const Icon = typeConf?.icon ?? MessageSquare;
-              return (
-                <div key={comm.id} className="flex items-start gap-3 px-5 py-4">
-                  <div className={cn("w-7 h-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 bg-muted",
-                    typeConf?.colour)}>
-                    <Icon size={13} />
-                  </div>
 
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {comm.clients && (
-                        <span className="text-sm font-semibold text-foreground">{comm.clients.name}</span>
-                      )}
-                      {comm.clients?.company && (
-                        <span className="text-xs text-muted-foreground hidden sm:block">· {comm.clients.company}</span>
-                      )}
-                      <span className={cn("text-[10px] font-semibold px-1.5 py-0.5 rounded-full capitalize bg-muted",
-                        typeConf?.colour)}>
-                        {typeConf?.label}
-                      </span>
-                      <span className={cn("text-[10px] font-semibold px-1.5 py-0.5 rounded-full",
-                        comm.direction === "in"
-                          ? "bg-blue-100 text-blue-700 dark:bg-blue-950/30 dark:text-blue-400"
-                          : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
-                      )}>
-                        {comm.direction === "in" ? "Inbound" : "Outbound"}
-                      </span>
-                    </div>
-                    {comm.subject && (
-                      <p className="text-sm text-foreground mt-0.5 font-medium">{comm.subject}</p>
-                    )}
-                    {comm.body && (
-                      <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2">{comm.body}</p>
-                    )}
-                    <p className="text-[11px] text-muted-foreground mt-1">
-                      {new Date(comm.sent_at).toLocaleString("en-KE", {
-                        day: "2-digit", month: "short", year: "numeric",
-                        hour: "2-digit", minute: "2-digit",
-                      })}
-                    </p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+          {groups.length === 0 ? (
+            <div className="rounded-sm border border-border bg-card py-12 px-6 text-center text-sm text-muted-foreground">
+              Nothing matches.
+              <button type="button" onClick={() => { setQuery(""); setFilter("all"); }} className="block mx-auto mt-3 font-medium text-foreground underline underline-offset-2">
+                Show everything
+              </button>
+            </div>
+          ) : (
+            groups.map((group) => (
+              <section key={group.label}>
+                <h2 className="text-xs font-semibold text-muted-foreground mb-2">{group.label}</h2>
+                <ul className="rounded-sm border border-border bg-card divide-y divide-border overflow-hidden">
+                  {group.rows.map((comm) => {
+                    const meta = COMM_TYPE[comm.type as CommType];
+                    const Icon = meta?.icon ?? MessageSquare;
+                    const expanded = openId === comm.id;
+                    return (
+                      <li key={comm.id}>
+                        <button type="button" aria-expanded={expanded} onClick={() => setOpenId(expanded ? null : comm.id)}
+                          className="w-full flex items-start gap-3 px-4 sm:px-5 py-3.5 text-left hover:bg-muted/30 transition-colors">
+                          <span className="size-8 rounded-full bg-muted flex items-center justify-center shrink-0 text-muted-foreground">
+                            <Icon size={14} />
+                          </span>
+                          <span className="flex-1 min-w-0">
+                            <span className="flex items-baseline justify-between gap-3">
+                              <span className="text-sm font-semibold text-foreground truncate">{comm.clients?.name ?? "No client"}</span>
+                              <span className="text-[11px] text-muted-foreground shrink-0 tabular-nums">
+                                {new Date(comm.sent_at).toLocaleTimeString("en-KE", { hour: "2-digit", minute: "2-digit" })}
+                              </span>
+                            </span>
+                            <span className="block text-[11px] text-muted-foreground">
+                              {meta?.label ?? comm.type} · {comm.direction === "in" ? "they contacted us" : "we contacted them"}
+                            </span>
+                            {comm.subject && <span className="block text-sm text-foreground mt-1">{comm.subject}</span>}
+                            {comm.body && (
+                              <span className={cn("text-sm text-muted-foreground mt-1 whitespace-pre-wrap break-words", expanded ? "block" : "line-clamp-2")}>
+                                {comm.body}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))
+          )}
+        </>
+      )}
 
-      {/* Log comm modal */}
-      {createOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center" onClick={() => setCreateOpen(false)}>
-          <div className="absolute inset-0 bg-black/40" />
-          <div
-            className="relative z-10 w-full sm:max-w-lg bg-background border border-border rounded-t-lg sm:rounded-sm shadow-xl p-6"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 className="font-display text-base font-bold text-foreground mb-5">Log Communication</h2>
-            <form onSubmit={handleCreate} className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Type</label>
-                  <div className="relative">
-                    <select
-                      value={form.type}
-                      onChange={(e) => setForm((f) => ({ ...f, type: e.target.value as typeof COMM_TYPES[number] }))}
-                      className="w-full appearance-none px-3 pr-8 py-2.5 rounded-sm border border-input bg-background text-sm focus:outline-none focus:ring-1 focus:ring-ring"
-                    >
-                      {COMM_TYPES.map((t) => (
-                        <option key={t} value={t}>{TYPE_CONFIG[t].label}</option>
-                      ))}
-                    </select>
-                    <ChevronDown size={13} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
-                  </div>
-                </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Direction</label>
-                  <div className="relative">
-                    <select
-                      value={form.direction}
-                      onChange={(e) => setForm((f) => ({ ...f, direction: e.target.value as "in" | "out" }))}
-                      className="w-full appearance-none px-3 pr-8 py-2.5 rounded-sm border border-input bg-background text-sm focus:outline-none focus:ring-1 focus:ring-ring"
-                    >
-                      <option value="in">Inbound</option>
-                      <option value="out">Outbound</option>
-                    </select>
-                    <ChevronDown size={13} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Client (optional)</label>
-                <div className="relative">
-                  <select
-                    value={form.client_id}
-                    onChange={(e) => setForm((f) => ({ ...f, client_id: e.target.value }))}
-                    className="w-full appearance-none px-3 pr-8 py-2.5 rounded-sm border border-input bg-background text-sm focus:outline-none focus:ring-1 focus:ring-ring"
-                  >
-                    <option value="">No client</option>
-                    {clients.map((c) => (
-                      <option key={c.id} value={c.id}>{c.name}{c.company ? `: ${c.company}` : ""}</option>
-                    ))}
-                  </select>
-                  <ChevronDown size={13} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Subject (optional)</label>
-                <input
-                  type="text"
-                  value={form.subject}
-                  onChange={(e) => setForm((f) => ({ ...f, subject: e.target.value }))}
-                  placeholder="Brief summary of the interaction"
-                  className="w-full px-3 py-2.5 rounded-sm border border-input bg-background text-sm focus:outline-none focus:ring-1 focus:ring-ring"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Notes (optional)</label>
-                <textarea
-                  rows={3}
-                  value={form.body}
-                  onChange={(e) => setForm((f) => ({ ...f, body: e.target.value }))}
-                  placeholder="Key points, outcomes, next steps…"
-                  className="w-full px-3 py-2.5 rounded-sm border border-input bg-background text-sm focus:outline-none focus:ring-1 focus:ring-ring resize-none"
-                />
-              </div>
-
-              <div className="flex gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setCreateOpen(false)}
-                  className="flex-1 px-4 py-2.5 rounded-sm border border-border text-sm font-medium hover:bg-muted transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-sm bg-brand-gold text-brand-navy font-semibold text-sm hover:bg-brand-gold-hover disabled:opacity-50 transition-colors"
-                >
-                  {saving ? <Loader2 size={13} className="animate-spin" /> : null}
-                  Log Communication
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {logging && (
+        <LogContactDialog clients={clients} onClose={() => setLogging(false)} onLogged={(comm) => setComms((prev) => [comm, ...prev])} />
       )}
     </div>
   );

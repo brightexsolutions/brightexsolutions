@@ -1,217 +1,323 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import { TrendingUp, ChevronRight, Building2 } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Loader2, Plus } from "lucide-react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { FirstSteps } from "@/components/team/first-steps";
+import { Field, PageState, controlClass, primaryButton, quietButton, textareaClass } from "@/components/team/form";
+import { StatusFilter, type StatusFilterOption } from "@/components/team/status-filter";
 import { cn } from "@/lib/utils";
+import { STAGE, STAGES, fetchList, kes, stageOf, type Client, type LoadState, type Sale, type Stage } from "../lib";
 
-type Sale = {
-  id: string;
-  service: string | null;
-  estimated_value: number | null;
-  status: string;
-  notes: string | null;
-  created_at: string;
-  clients: { id: string; name: string; company: string | null; email: string | null } | null;
-};
+type Filter = "open" | "all" | Stage;
+const OPEN: Stage[] = ["lead", "qualified", "proposal", "negotiation"];
 
-const STAGE_CONFIG: Record<string, { label: string; colour: string; bg: string }> = {
-  lead:        { label: "Lead",        colour: "text-slate-600 dark:text-slate-400", bg: "bg-slate-100 dark:bg-slate-800" },
-  qualified:   { label: "Qualified",   colour: "text-blue-700 dark:text-blue-400",  bg: "bg-blue-100 dark:bg-blue-950/30" },
-  proposal:    { label: "Proposal",    colour: "text-purple-700 dark:text-purple-400", bg: "bg-purple-100 dark:bg-purple-950/30" },
-  negotiation: { label: "Negotiation", colour: "text-amber-700 dark:text-amber-400",  bg: "bg-amber-100 dark:bg-amber-950/30" },
-  won:         { label: "Won",         colour: "text-emerald-700 dark:text-emerald-400", bg: "bg-emerald-100 dark:bg-emerald-950/30" },
-  lost:        { label: "Lost",        colour: "text-red-600 dark:text-red-400",    bg: "bg-red-100 dark:bg-red-950/30" },
-};
+function AddDealDialog({ clients, onClose, onAdded }: { clients: Client[]; onClose: () => void; onAdded: (sale: Sale) => void }) {
+  const [form, setForm] = useState({ client_id: "", service: "", value: "", status: "lead" as Stage, notes: "" });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((f) => ({ ...f, [key]: value }));
 
-const STAGES = ["lead", "qualified", "proposal", "negotiation", "won", "lost"] as const;
-
-const fmt = (n: number | null) =>
-  n == null ? "-" : `KES ${n.toLocaleString("en-KE")}`;
-
-export default function SupportPipelinePage() {
-  const [sales, setSales] = useState<Sale[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<string>("all");
-  const [detail, setDetail] = useState<Sale | null>(null);
-
-  const load = useCallback(async () => {
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    setError("");
     try {
-      const res = await fetch("/api/admin/sales");
-      const json = await res.json();
-      if (res.ok) setSales(json.data ?? []);
+      const res = await fetch("/api/admin/sales", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: form.client_id,
+          service: form.service.trim() || undefined,
+          estimated_value: form.value ? parseFloat(form.value) : undefined,
+          status: form.status,
+          notes: form.notes.trim() || undefined,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.data) { setError(json.error ?? "Could not add the deal. Try again."); return; }
+      const client = clients.find((c) => c.id === form.client_id);
+      onAdded({
+        ...(json.data as Sale),
+        clients: client ? { id: client.id, name: client.name, company: client.company ?? null, email: client.email ?? null } : null,
+      });
+      onClose();
+    } catch {
+      setError("Network error. Check your connection and try again.");
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
-  }, []);
-
-  useEffect(() => { void load(); }, [load]);
-
-  const filtered = filter === "all" ? sales : sales.filter((s) => s.status === filter);
-  const openValue = sales
-    .filter((s) => !["won", "lost"].includes(s.status) && s.estimated_value)
-    .reduce((sum, s) => sum + (s.estimated_value ?? 0), 0);
-  const wonValue = sales
-    .filter((s) => s.status === "won" && s.estimated_value)
-    .reduce((sum, s) => sum + (s.estimated_value ?? 0), 0);
+  }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold text-foreground">Sales Pipeline</h1>
-        <p className="text-sm text-muted-foreground mt-1">Track leads and deals across all stages.</p>
-      </div>
-
-      {/* Summary */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        {[
-          { label: "Total Deals",    value: sales.length.toString(),       colour: "text-foreground" },
-          { label: "Pipeline Value", value: `KES ${openValue.toLocaleString("en-KE")}`, colour: "text-blue-500" },
-          { label: "Won Value",      value: `KES ${wonValue.toLocaleString("en-KE")}`,  colour: "text-emerald-500" },
-          { label: "Won Deals",      value: sales.filter((s) => s.status === "won").length.toString(), colour: "text-emerald-500" },
-        ].map((s) => (
-          <div key={s.label} className="rounded-sm border border-border bg-card p-4">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">{s.label}</p>
-            <p className={cn("text-xl font-display font-bold", s.colour)}>{s.value}</p>
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Add a deal</DialogTitle>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-4">
+          <Field label="Client" hint="Not in the list? Add them on the Clients page first.">
+            <select required value={form.client_id} onChange={(e) => set("client_id", e.target.value)} className={controlClass}>
+              <option value="">Choose a client</option>
+              {clients.map((c) => <option key={c.id} value={c.id}>{c.name}{c.company ? ` (${c.company})` : ""}</option>)}
+            </select>
+          </Field>
+          <Field label="What do they want?">
+            <input maxLength={200} value={form.service} onChange={(e) => set("service", e.target.value)} placeholder="e.g. Online shop with M-Pesa checkout" className={controlClass} />
+          </Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Estimated value (KES)">
+              <input type="number" min="0" step="1" inputMode="numeric" value={form.value} onChange={(e) => set("value", e.target.value)} placeholder="Optional" className={controlClass} />
+            </Field>
+            <Field label="Stage">
+              <select value={form.status} onChange={(e) => set("status", e.target.value as Stage)} className={controlClass}>
+                {OPEN.map((s) => <option key={s} value={s}>{STAGE[s].label}</option>)}
+              </select>
+            </Field>
           </div>
-        ))}
-      </div>
+          <Field label="Notes">
+            <textarea rows={3} maxLength={2000} value={form.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Optional" className={textareaClass} />
+          </Field>
+          {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
+          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+            <button type="button" onClick={onClose} className={quietButton}>Cancel</button>
+            <button type="submit" disabled={saving} className={primaryButton}>
+              {saving && <Loader2 size={13} className="animate-spin" />}
+              Add deal
+            </button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
-      {/* Stage filter tabs */}
-      <div className="flex gap-1 border-b border-border overflow-x-auto">
-        {[{ key: "all", label: "All" }, ...STAGES.map((s) => ({ key: s, label: STAGE_CONFIG[s].label }))].map((t) => (
-          <button
-            key={t.key}
-            onClick={() => setFilter(t.key)}
-            className={cn(
-              "px-3.5 py-2.5 text-sm font-medium border-b-2 -mb-px whitespace-nowrap transition-colors",
-              filter === t.key
-                ? "border-brand-gold text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground"
+function DealSheet({ sale, onClose, onUpdated }: { sale: Sale; onClose: () => void; onUpdated: (sale: Sale) => void }) {
+  const current = stageOf(sale);
+  const [stage, setStage] = useState<Stage>(current);
+  const [notes, setNotes] = useState(sale.notes ?? "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const changed = stage !== current || notes.trim() !== (sale.notes ?? "").trim();
+  const winning = stage === "won" && current !== "won";
+
+  async function save() {
+    setSaving(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/admin/sales/${sale.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(stage !== current ? { status: stage } : {}),
+          ...(notes.trim() !== (sale.notes ?? "").trim() ? { notes: notes.trim() } : {}),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.data) { setError(json.error ?? "Could not save. Try again."); return; }
+      onUpdated({ ...sale, ...(json.data as Sale), clients: sale.clients });
+      onClose();
+    } catch {
+      setError("Network error. Check your connection and try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Sheet open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <SheetContent className="w-full sm:max-w-md gap-0">
+        <div className="px-6 pt-6 pb-4 pr-14 border-b border-border shrink-0">
+          <SheetTitle className="font-display text-base">{sale.clients?.name ?? "Deal"}</SheetTitle>
+          <p className="text-sm text-muted-foreground mt-1">
+            {[sale.clients?.company, sale.service ?? "No service noted"].filter(Boolean).join(" · ")}
+          </p>
+        </div>
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+          <dl className="text-sm space-y-2">
+            <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Estimated value</dt><dd className="text-foreground tabular-nums">{kes(sale.estimated_value)}</dd></div>
+            <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Added</dt><dd className="text-foreground">{new Date(sale.created_at).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" })}</dd></div>
+            {sale.clients?.email && (
+              <div className="flex justify-between gap-4"><dt className="text-muted-foreground">Email</dt>
+                <dd><a href={`mailto:${sale.clients.email}`} className="text-foreground underline underline-offset-2">{sale.clients.email}</a></dd></div>
             )}
-          >
-            {t.label}
-            {t.key !== "all" && (
-              <span className="ml-1.5 text-[10px] text-muted-foreground">
-                {sales.filter((s) => s.status === t.key).length}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
+          </dl>
 
-      {/* Deals list */}
-      <div className="rounded-sm border border-border bg-card overflow-hidden">
-        {loading ? (
-          <div className="py-12 text-center text-sm text-muted-foreground">Loading pipeline…</div>
-        ) : filtered.length === 0 ? (
-          <div className="py-12 text-center">
-            <TrendingUp size={32} className="mx-auto mb-3 opacity-20 text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">No deals in this stage.</p>
-          </div>
-        ) : (
-          <div className="divide-y divide-border">
-            {filtered.map((sale) => {
-              const stage = STAGE_CONFIG[sale.status];
-              return (
-                <div
-                  key={sale.id}
-                  className="flex items-center gap-4 px-5 py-3.5 hover:bg-muted/30 transition-colors cursor-pointer group"
-                  onClick={() => setDetail(sale)}
-                >
-                  <div className="w-8 h-8 rounded-full bg-brand-gold/10 text-brand-gold flex items-center justify-center shrink-0 text-xs font-bold">
-                    {sale.clients?.name?.charAt(0)?.toUpperCase() ?? "?"}
-                  </div>
-
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="text-sm font-semibold text-foreground">{sale.clients?.name ?? "Unknown client"}</p>
-                      {sale.clients?.company && (
-                        <span className="text-xs text-muted-foreground hidden sm:block">· {sale.clients.company}</span>
-                      )}
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-0.5">
-                      {sale.service ?? "General service"} · {new Date(sale.created_at).toLocaleDateString("en-KE", { day: "2-digit", month: "short" })}
-                    </p>
-                  </div>
-
-                  {sale.estimated_value && (
-                    <span className="hidden sm:block text-xs font-semibold text-foreground shrink-0">
-                      KES {sale.estimated_value.toLocaleString("en-KE")}
-                    </span>
-                  )}
-
-                  <span className={cn("text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0", stage?.bg, stage?.colour)}>
-                    {stage?.label}
-                  </span>
-
-                  <ChevronRight size={14} className="text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Detail panel */}
-      {detail && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center" onClick={() => setDetail(null)}>
-          <div className="absolute inset-0 bg-black/40" />
-          <div
-            className="relative z-10 w-full sm:max-w-md bg-background border border-border rounded-t-lg sm:rounded-sm shadow-xl p-6 space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="font-display text-base font-bold text-foreground">{detail.clients?.name ?? "Deal"}</h2>
-                {detail.clients?.company && (
-                  <p className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
-                    <Building2 size={10} /> {detail.clients.company}
-                  </p>
-                )}
-              </div>
-              <span className={cn("text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0",
-                STAGE_CONFIG[detail.status]?.bg, STAGE_CONFIG[detail.status]?.colour)}>
-                {STAGE_CONFIG[detail.status]?.label}
-              </span>
+          <div>
+            <p className="text-xs font-semibold text-muted-foreground mb-2">Stage</p>
+            <div className="grid grid-cols-2 gap-2" role="group" aria-label="Stage">
+              {STAGES.map((s) => (
+                <button key={s} type="button" aria-pressed={stage === s} onClick={() => setStage(s)}
+                  className={cn("inline-flex items-center gap-2 px-3 py-2 rounded-sm border text-sm font-medium transition-colors",
+                    stage === s ? "border-brand-gold bg-brand-gold/10 text-foreground" : "border-border text-muted-foreground hover:text-foreground")}>
+                  <span className={cn("size-2 rounded-full", STAGE[s].dot)} aria-hidden /> {STAGE[s].label}
+                </button>
+              ))}
             </div>
-
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div>
-                <p className="text-muted-foreground mb-0.5">Service</p>
-                <p className="font-semibold">{detail.service ?? "-"}</p>
-              </div>
-              <div>
-                <p className="text-muted-foreground mb-0.5">Estimated Value</p>
-                <p className="font-semibold">{fmt(detail.estimated_value)}</p>
-              </div>
-              {detail.clients?.email && (
-                <div className="col-span-2">
-                  <p className="text-muted-foreground mb-0.5">Email</p>
-                  <a href={`mailto:${detail.clients.email}`} className="font-semibold text-brand-gold hover:underline">
-                    {detail.clients.email}
-                  </a>
-                </div>
-              )}
-            </div>
-
-            {detail.notes && (
-              <div>
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1.5">Notes</p>
-                <p className="text-sm text-muted-foreground bg-muted/40 rounded-sm p-3 border border-border leading-relaxed">
-                  {detail.notes}
-                </p>
-              </div>
+            {winning && (
+              <p className="mt-3 text-sm text-foreground bg-emerald-500/10 border border-emerald-500/30 rounded-sm p-3 leading-relaxed">
+                Saving this as won also starts a project for {sale.clients?.name ?? "the client"} and marks them as an active client.
+              </p>
             )}
+          </div>
 
-            <button
-              onClick={() => setDetail(null)}
-              className="w-full px-4 py-2 rounded-sm border border-border text-sm font-medium hover:bg-muted transition-colors"
-            >
-              Close
+          <Field label="Notes">
+            <textarea rows={5} maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)}
+              placeholder="Where things stand and what happens next." className={textareaClass} />
+          </Field>
+        </div>
+        <div className="px-6 py-4 border-t border-border shrink-0 space-y-2">
+          {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
+          <div className="flex gap-2">
+            <button type="button" onClick={onClose} className={cn(quietButton, "flex-1")}>Close</button>
+            <button type="button" onClick={() => void save()} disabled={!changed || saving} className={cn(primaryButton, "flex-1")}>
+              {saving && <Loader2 size={13} className="animate-spin" />}
+              {winning ? "Save as won" : "Save changes"}
             </button>
           </div>
         </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+export default function SupportPipelinePage() {
+  const [sales, setSales] = useState<Sale[]>([]);
+  const [clients, setClients] = useState<Client[]>([]);
+  const [loadState, setLoadState] = useState<LoadState>("loading");
+  const [filter, setFilter] = useState<Filter>("open");
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+
+  const fetchBoth = useCallback(async () => {
+    const [s, c] = await Promise.all([fetchList<Sale>("/api/admin/sales"), fetchList<Client>("/api/admin/clients")]);
+    return { state: s.state, sales: s.rows, clients: c.rows };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchBoth().then((result) => {
+      if (cancelled) return;
+      setSales(result.sales);
+      setClients(result.clients);
+      setLoadState(result.state);
+    });
+    return () => { cancelled = true; };
+  }, [fetchBoth]);
+
+  async function reload() {
+    const result = await fetchBoth();
+    setSales(result.sales);
+    setClients(result.clients);
+    setLoadState(result.state);
+  }
+
+  const open = sales.filter((s) => OPEN.includes(stageOf(s)));
+  const sum = (rows: Sale[]) => rows.reduce((total, s) => total + (s.estimated_value ?? 0), 0);
+  const won = sales.filter((s) => stageOf(s) === "won");
+
+  const options: StatusFilterOption<Filter>[] = [
+    { value: "open", label: "Open", count: open.length },
+    ...STAGES.map((s) => ({ value: s as Filter, label: STAGE[s].label, count: sales.filter((x) => stageOf(x) === s).length, dot: STAGE[s].dot })),
+    { value: "all", label: "All", count: sales.length },
+  ];
+
+  const visible = filter === "all" ? sales : filter === "open" ? open : sales.filter((s) => stageOf(s) === filter);
+  const detail = sales.find((s) => s.id === detailId) ?? null;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="font-display text-2xl font-bold text-foreground">Pipeline</h1>
+          <p className="text-sm text-muted-foreground mt-1">Every deal in progress, and the stage it has reached.</p>
+        </div>
+        {loadState === "ready" && sales.length > 0 && (
+          <button type="button" onClick={() => setAdding(true)} className={cn(primaryButton, "shrink-0")}>
+            <Plus size={15} /> <span className="hidden sm:inline">Add deal</span><span className="sm:hidden">Add</span>
+          </button>
+        )}
+      </div>
+
+      {loadState !== "ready" ? (
+        <PageState state={loadState} what="the pipeline" role="support" onRetry={() => { setLoadState("loading"); void reload(); }} />
+      ) : sales.length === 0 ? (
+        <FirstSteps
+          title="No deals yet"
+          intro="A deal is a piece of work a client is thinking about buying. Tracking them here shows what is coming and what needs a nudge."
+          steps={[
+            { title: "Add the deal", body: "Pick the client, say what they want and roughly what it is worth." },
+            { title: "Move it along", body: "Open a deal and change its stage as it goes from lead to proposal to negotiation." },
+            { title: "Close it", body: "Mark it won or lost. A won deal starts a project for the client automatically." },
+          ]}
+          action={<button type="button" onClick={() => setAdding(true)} className={primaryButton}><Plus size={15} /> Add the first deal</button>}
+        />
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-sm border border-border bg-card p-4">
+              <p className="text-xs font-semibold text-muted-foreground">Open deals are worth</p>
+              <p className="mt-1 text-lg sm:text-xl font-display font-bold text-foreground tabular-nums">KES {sum(open).toLocaleString("en-KE")}</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5">{open.length} in progress</p>
+            </div>
+            <div className="rounded-sm border border-border bg-card p-4">
+              <p className="text-xs font-semibold text-muted-foreground">Won so far</p>
+              <p className="mt-1 text-lg sm:text-xl font-display font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">KES {sum(won).toLocaleString("en-KE")}</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5">{won.length} {won.length === 1 ? "deal" : "deals"}</p>
+            </div>
+          </div>
+
+          <StatusFilter options={options} value={filter} onChange={setFilter} label="Filter deals by stage" />
+
+          <div className="rounded-sm border border-border bg-card overflow-hidden">
+            {visible.length === 0 ? (
+              <div className="py-12 px-6 text-center text-sm text-muted-foreground">
+                {filter === "open" ? "No deals in progress." : "No deals at this stage."}
+                <button type="button" onClick={() => setFilter("all")} className="block mx-auto mt-3 font-medium text-foreground underline underline-offset-2">
+                  Show all deals
+                </button>
+              </div>
+            ) : (
+              <ul className="divide-y divide-border">
+                {visible.map((sale) => {
+                  const stage = stageOf(sale);
+                  return (
+                    <li key={sale.id}>
+                      <button type="button" onClick={() => setDetailId(sale.id)}
+                        className="w-full flex items-center gap-3 px-4 sm:px-5 py-3.5 text-left hover:bg-muted/30 transition-colors">
+                        <span className="flex-1 min-w-0">
+                          <span className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-semibold text-foreground">{sale.clients?.name ?? "No client"}</span>
+                            <span className={cn("text-[10px] font-semibold px-2 py-0.5 rounded-full", STAGE[stage].badge)}>{STAGE[stage].label}</span>
+                          </span>
+                          <span className="block text-xs text-muted-foreground truncate mt-0.5">
+                            {[sale.clients?.company, sale.service ?? "No service noted"].filter(Boolean).join(" · ")}
+                          </span>
+                        </span>
+                        <span className="text-sm font-semibold text-foreground tabular-nums shrink-0">
+                          {sale.estimated_value != null ? `KES ${sale.estimated_value.toLocaleString("en-KE")}` : ""}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </>
       )}
+
+      {detail && (
+        <DealSheet
+          key={detail.id}
+          sale={detail}
+          onClose={() => setDetailId(null)}
+          onUpdated={(updated) => setSales((prev) => prev.map((s) => (s.id === updated.id ? updated : s)))}
+        />
+      )}
+      {adding && <AddDealDialog clients={clients} onClose={() => setAdding(false)} onAdded={(sale) => setSales((prev) => [sale, ...prev])} />}
     </div>
   );
 }

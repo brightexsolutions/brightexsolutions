@@ -20,14 +20,25 @@ export type TeamNavLink = {
  * "Brightex:" prefix and the Sign out label drop away and the links scroll
  * sideways rather than wrapping.
  */
-export function TeamTopBar({ section, links }: { section: string; links: TeamNavLink[] }) {
+export function TeamTopBar({
+  section,
+  links,
+  mark,
+}: {
+  section: string;
+  links: TeamNavLink[];
+  /** Replaces the gold "B" square, e.g. a coloured icon for the section. */
+  mark?: ReactNode;
+}) {
   const pathname = usePathname();
 
   return (
     <header className="h-14 border-b border-border bg-card flex items-center px-4 sm:px-6 gap-3 sm:gap-4 shrink-0">
-      <div className="w-7 h-7 rounded-sm bg-brand-gold flex items-center justify-center shrink-0">
-        <span className="text-brand-navy font-bold text-xs font-display">B</span>
-      </div>
+      {mark ?? (
+        <div className="w-7 h-7 rounded-sm bg-brand-gold flex items-center justify-center shrink-0">
+          <span className="text-brand-navy font-bold text-xs font-display">B</span>
+        </div>
+      )}
       <span className="font-display font-semibold text-foreground text-sm whitespace-nowrap shrink-0">
         <span className="hidden sm:inline">Brightex: </span>
         {section}
