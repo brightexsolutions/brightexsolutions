@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 async function getUser() {
   const { createClient } = await import("@/lib/supabase/server");
@@ -28,6 +29,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   if (limited) return limited;
   const user = await getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   let body: unknown;
@@ -54,6 +56,7 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   if (limited) return limited;
   const user = await getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const supabase = createAdminClient();

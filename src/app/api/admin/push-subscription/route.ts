@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 export async function POST(request: NextRequest) {
   const limited = await rateLimit(request, "admin");
@@ -8,6 +9,7 @@ export async function POST(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   let subscription: unknown;
   try {
@@ -42,6 +44,7 @@ export async function DELETE(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { endpoint } = await request.json().catch(() => ({})) as { endpoint?: string };
   if (!endpoint) return NextResponse.json({ error: "endpoint required" }, { status: 400 });

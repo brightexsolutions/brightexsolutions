@@ -17,6 +17,7 @@ import { rateLimit } from "@/lib/rate-limit";
 import { renderBlockDocument, documentTotal, needsFigureLock, fmtMoney } from "@/lib/document-html/blocks";
 import { CHANF_PROPOSAL } from "@/lib/document-html/fixtures/chanf-proposal";
 import type { BlockDocument } from "@/lib/document-html/blocks";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +31,7 @@ export async function GET(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const params = request.nextUrl.searchParams;
   const doc = FIXTURES[params.get("fixture") ?? "chanf"];

@@ -5,6 +5,7 @@ import { rateLimit } from "@/lib/rate-limit";
 import { transporter, SENDERS } from "@/lib/mail";
 import { emailTemplate, emailBodyFromPlainText } from "@/lib/email-templates";
 import { logAction } from "@/lib/audit";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -20,6 +21,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const body = await request.json().catch(() => ({}));

@@ -1,13 +1,26 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
 import { Eye, EyeOff, Lock } from "lucide-react";
 import Image from "next/image";
 
+const DENIED_MESSAGE =
+  "This account does not have access. Sign in with a different account, or ask the Brightex team for an invite.";
+
 export default function AdminLoginPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-brand-navy" />}>
+      <LoginForm />
+    </Suspense>
+  );
+}
+
+function LoginForm() {
   const router = useRouter();
+  // The proxy sends a signed-in account with no access back here with ?denied=1
+  const denied = useSearchParams().get("denied") === "1";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -108,9 +121,9 @@ export default function AdminLoginPage() {
               </div>
             </div>
 
-            {error && (
+            {(error || denied) && (
               <p className="text-sm text-red-400 bg-red-950/40 border border-red-800/50 rounded-sm px-4 py-3">
-                {error}
+                {error ?? DENIED_MESSAGE}
               </p>
             )}
 

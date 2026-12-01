@@ -9,6 +9,7 @@ import { acceptedBox, executedSignatures } from "@/lib/document-html";
 import type { ProposalData } from "@/components/admin/proposal-pdf";
 import type { AgreementData, SopData } from "@/lib/document-types";
 import { resolveSignatures } from "@/lib/document-html/resolve-signatures";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 // DB-backed GET handler: without this Next freezes the response at build
 // time and the route serves stale data forever.
@@ -64,6 +65,7 @@ export async function GET(request: NextRequest, { params }: Params) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user, ["support"]); if (blocked) return blocked;
 
   const { id } = await params;
   const supabase = createAdminClient();

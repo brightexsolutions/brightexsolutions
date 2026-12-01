@@ -22,6 +22,7 @@ import { logAction } from "@/lib/audit";
 import { isBlockDocument } from "@/lib/document-html/blocks";
 import { stripToSkeleton } from "@/lib/document-html/templates";
 import type { BlockDocument } from "@/lib/document-html/blocks";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -37,6 +38,7 @@ export async function GET(request: NextRequest) {
   if (limited) return limited;
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const type = request.nextUrl.searchParams.get("type");
   const supabase = createAdminClient();
@@ -80,6 +82,7 @@ export async function POST(request: NextRequest) {
   if (limited) return limited;
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const parsed = SaveSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) return invalid(parsed.error);

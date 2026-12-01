@@ -14,6 +14,7 @@ import {
 } from "@/lib/email-templates";
 import { resolveCc } from "@/lib/cc-recipients";
 import { greetingName } from "@/lib/greeting";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const STAGE_INFO: Record<string, { heading: string; detail: string }> = {
   discovery:   { heading: "We're in discovery",       detail: "We're gathering all the details about your project and aligning on goals. Expect to hear from us soon with next steps." },
@@ -50,6 +51,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   // generated_documents(...accepted_at...) needs migration
@@ -80,6 +82,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const body = await request.json().catch(() => ({}));
@@ -221,6 +224,7 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const { data: project } = await supabase.from("projects").select("name").eq("id", id).single();

@@ -1,8 +1,9 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { DEV_AUTH_BYPASS } from "@/lib/dev-auth";
+import { teamRoleOf, type TeamRole } from "@/lib/role-guard";
 
-const TEAM_PORTALS: Record<string, string> = {
+const TEAM_PORTALS: Record<TeamRole, string> = {
   finance: "/team/finance",
   marketing: "/team/marketing",
   support: "/team/support",
@@ -94,12 +95,14 @@ export async function proxy(request: NextRequest) {
   // Refresh the session: required to keep the cookie alive
   const { data: { user } } = await supabase.auth.getUser();
 
-  // app_metadata.app_role is set by /api/team/register after first password set.
-  // Fallback to user_metadata.role for the window between invite acceptance and
-  // register completing (first-time login before USER_UPDATED fires fully).
-  const role =
-    (user?.app_metadata?.app_role as string | undefined) ??
-    (user?.user_metadata?.role as string | undefined);
+  // null = owner (on the OWNER_USER_IDS allow-list), a team role = registered
+  // member (app_metadata.app_role, set by /api/team/register from the invite),
+  // "restricted" = any other signed-in account. user_metadata is never read:
+  // the account holder can edit it.
+  const role = user ? teamRoleOf(user) : "restricted";
+
+  // Signed in, but neither the owner nor a registered team member: no access.
+  const denied = () => NextResponse.redirect(new URL("/admin/login?denied=1", request.url));
 
   // ── Admin routes ─────────────────────────────────────────────────────────────
   if (pathname.startsWith("/admin")) {
@@ -109,16 +112,15 @@ export async function proxy(request: NextRequest) {
       return NextResponse.redirect(new URL("/admin/login", request.url));
     }
 
-    // Team members trying to reach admin: send them to their portal
-    if (role && TEAM_PORTALS[role]) {
-      return NextResponse.redirect(new URL(TEAM_PORTALS[role], request.url));
-    }
+    if (role === null) return response; // owner
+    if (role === "restricted") return denied();
 
-    return response;
+    // Team members trying to reach admin: send them to their portal
+    return NextResponse.redirect(new URL(TEAM_PORTALS[role], request.url));
   }
 
   // ── Team portals ─────────────────────────────────────────────────────────────
-  const portalRoutes: Array<{ prefix: string; role: string }> = [
+  const portalRoutes: Array<{ prefix: string; role: TeamRole }> = [
     { prefix: "/team/finance",   role: "finance" },
     { prefix: "/team/marketing", role: "marketing" },
     { prefix: "/team/support",   role: "support" },
@@ -136,10 +138,9 @@ export async function proxy(request: NextRequest) {
       return response; // correct role: allow through
     }
 
-    // Wrong role: redirect to their own portal (or admin if no role = owner)
-    if (!role || !TEAM_PORTALS[role]) {
-      return NextResponse.redirect(new URL("/admin", request.url));
-    }
+    // Wrong role: the owner goes to admin, a member to their own portal
+    if (role === null) return NextResponse.redirect(new URL("/admin", request.url));
+    if (role === "restricted") return denied();
     return NextResponse.redirect(new URL(TEAM_PORTALS[role], request.url));
   }
 

@@ -21,6 +21,7 @@ import {
   decodeDataUrl, processDrawnSignature, processUploadedSignature,
   assertUsable, SignatureError, SIGNATURE_INPUT_METHODS,
 } from "@/lib/signature-image";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -48,6 +49,7 @@ export async function GET(request: NextRequest) {
   if (limited) return limited;
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const supabase = createAdminClient();
   const settings = await readSettings(supabase);
@@ -78,6 +80,7 @@ export async function POST(request: NextRequest) {
   if (limited) return limited;
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const parsed = SaveSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
@@ -151,6 +154,7 @@ export async function DELETE(request: NextRequest) {
   if (limited) return limited;
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const supabase = createAdminClient();
   await supabase.storage.from("signatures").remove([SIGNATURE_PATH]);

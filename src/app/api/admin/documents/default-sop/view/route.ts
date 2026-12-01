@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { renderSopHtml } from "@/lib/document-html/sop";
 import { DEFAULT_SOP_DATA } from "@/lib/brightex-sop";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 // DB-backed GET handler: without this Next freezes the response at build
 // time and the route serves stale data forever.
@@ -19,6 +20,7 @@ export async function GET(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const html = renderSopHtml(DEFAULT_SOP_DATA);
 

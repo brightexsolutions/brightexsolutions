@@ -16,6 +16,7 @@ import {
 } from "@/lib/email-templates";
 import { SENDERS } from "@/lib/mail";
 import { greetingName } from "@/lib/greeting";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const PaymentSchema = z.object({
   invoice_id: z.string().uuid().optional(),
@@ -34,6 +35,7 @@ export async function GET(request: NextRequest) {
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { data, error } = await supabase
     .from("payments")
@@ -89,6 +91,7 @@ export async function POST(request: NextRequest) {
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user, ["finance"]); if (blocked) return blocked;
 
   const body = await request.json().catch(() => ({}));
   const result = PaymentSchema.safeParse(body);

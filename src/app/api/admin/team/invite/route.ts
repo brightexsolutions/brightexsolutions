@@ -13,6 +13,7 @@ import {
   emailDivider,
   emailSignoff,
 } from "@/lib/email-templates";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const roleLabels: Record<string, string> = {
   subcontractor: "Subcontractor",
@@ -35,6 +36,7 @@ export async function GET(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL) {
     return NextResponse.json({ data: [] });
@@ -60,6 +62,7 @@ export async function POST(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   let body: unknown;
   try {
@@ -187,10 +190,27 @@ export async function POST(request: NextRequest) {
       text,
     });
 
-    await supabase.from("team_invites").upsert(
-      { email, name, role, invited_by: user.id },
+    // The invite row is what /api/team/register trusts for the role and name.
+    // Sending again reopens it, so a resend or a re-invite can be completed.
+    const { error: inviteRowError } = await supabase.from("team_invites").upsert(
+      {
+        email,
+        name,
+        role,
+        invited_by: user.id,
+        accepted: false,
+        accepted_at: null,
+        expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+      },
       { onConflict: "email" }
     );
+    if (inviteRowError) {
+      console.error("[team/invite] invite record error:", inviteRowError);
+      return NextResponse.json(
+        { error: "The email was sent but the invite could not be recorded. Send it again." },
+        { status: 500 }
+      );
+    }
 
     await logAction({
       actor_id: user.id,
@@ -215,6 +235,7 @@ export async function DELETE(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { searchParams } = new URL(request.url);
   const id = searchParams.get("id");

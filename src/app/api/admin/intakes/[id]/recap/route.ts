@@ -23,6 +23,7 @@ import { resolveCc } from "@/lib/cc-recipients";
 import { sendIntakeRecap } from "@/lib/intake-recap";
 import { MAX_INTAKE_EDITS } from "@/lib/intake-submission";
 import { SITE_URL } from "@/lib/constants";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -54,6 +55,7 @@ export async function GET(request: NextRequest, { params }: Params) {
   if (limited) return limited;
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const supabase = createAdminClient();
@@ -99,6 +101,7 @@ export async function POST(request: NextRequest, { params }: Params) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const parsed = RecapSchema.safeParse(await request.json().catch(() => ({})));

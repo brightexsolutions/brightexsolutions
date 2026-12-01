@@ -28,6 +28,7 @@ import { isBlockDocument, fmtMoney } from "@/lib/document-html/blocks";
 import { deriveAgreement } from "@/lib/document-html/derive-agreement";
 import { parseBlockDocument, PaymentScheduleSchema } from "@/lib/document-html/block-schema";
 import type { PaymentSchedule } from "@/lib/document-html/blocks";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +67,7 @@ export async function POST(request: NextRequest, { params }: Params) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const parsed = DeriveSchema.safeParse(await request.json().catch(() => ({})));

@@ -27,6 +27,7 @@ import { parseMarkdownSections, MARKDOWN_CONTRACT } from "@/lib/document-html/ma
 import { parseBlockDocument } from "@/lib/document-html/block-schema";
 import { documentTotal, needsFigureLock, fmtMoney } from "@/lib/document-html/blocks";
 import type { BlockDocument } from "@/lib/document-html/blocks";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -37,6 +38,7 @@ export async function GET(request: NextRequest) {
   if (limited) return limited;
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const clientId = request.nextUrl.searchParams.get("clientId");
   const intakeId = request.nextUrl.searchParams.get("intakeId");
@@ -100,6 +102,7 @@ export async function POST(request: NextRequest) {
   if (limited) return limited;
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const parsed = ImportSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {
