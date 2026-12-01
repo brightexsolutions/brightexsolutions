@@ -809,7 +809,7 @@ export function QuickClientPanel({
 
               {/* Admin link (only visible to admin, not support portal) */}
               <section className="px-5 py-3">
-                <a href={`/admin/clients?id=${client.id}`}
+                <a href={`/admin/clients/${client.id}`}
                   className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-brand-gold transition-colors">
                   <ExternalLink size={11} />Open full client record
                 </a>
