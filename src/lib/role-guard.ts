@@ -1,5 +1,6 @@
 import type { User } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
+import { DEV_AUTH_BYPASS, DEV_USER } from "@/lib/dev-auth";
 
 // Roles that are limited team portals: NOT the business owner / admin.
 export const TEAM_ROLE_NAMES = ["finance", "marketing", "support", "subcontractor"] as const;
@@ -7,26 +8,53 @@ export type TeamRole = (typeof TEAM_ROLE_NAMES)[number];
 
 const TEAM_ROLES = new Set<string>(TEAM_ROLE_NAMES);
 
-type RoleCarrier = Pick<User, "app_metadata" | "user_metadata"> | null | undefined;
+export function isTeamRole(value: unknown): value is TeamRole {
+  return typeof value === "string" && TEAM_ROLES.has(value);
+}
 
 /**
- * The team role of a signed-in user, or null for the owner.
+ * The owner allow-list: Supabase auth user ids, comma separated, in the
+ * server-only env var OWNER_USER_IDS. A user id cannot be changed by the
+ * account holder, so this is safe to trust. Unset means nobody is the owner.
+ */
+const OWNER_USER_IDS = new Set(
+  (process.env.OWNER_USER_IDS ?? "")
+    .split(",")
+    .map((id) => id.trim().toLowerCase())
+    .filter(Boolean)
+);
+
+type RoleCarrier = Pick<User, "id" | "app_metadata"> | null | undefined;
+
+/**
+ * True only for an account on the owner allow-list (or the local dev bypass
+ * user, which exists only under `next dev` with DEV_AUTH_BYPASS=1).
  *
- * `app_metadata.app_role` is the authoritative claim (only the service role
- * can write it). The owner has none. A role this file does not know is
- * treated as "restricted" rather than as the owner.
+ * The owner is identified positively. An account that merely lacks a role is
+ * NOT the owner.
+ */
+export function isOwner(user: RoleCarrier): boolean {
+  if (!user?.id) return false;
+  if (DEV_AUTH_BYPASS && user.id === DEV_USER.id) return true;
+  return OWNER_USER_IDS.has(user.id.toLowerCase());
+}
+
+/**
+ * The team role of a signed-in user, null for the owner, and "restricted" for
+ * everyone else.
  *
- * An invited member who has not finished registering has no `app_role` yet,
- * only the `user_metadata.role` the invite carried. That value is editable by
- * the user, so it is never used to grant anything: it only marks the account
- * as "restricted", which is refused everywhere.
+ * `app_metadata.app_role` is the authoritative team claim: only the service
+ * role can write it, and /api/team/register sets it from the invite record.
+ * Nothing in `user_metadata` is read, because the account holder can edit it.
+ *
+ * "restricted" covers an invited member who has not finished registering, an
+ * account with a role this file does not know, and any other signed-in account
+ * (for example a self sign-up). It is refused everywhere.
  */
 export function teamRoleOf(user: RoleCarrier): TeamRole | "restricted" | null {
-  const appRole = user?.app_metadata?.app_role as string | undefined;
-  if (appRole) return TEAM_ROLES.has(appRole) ? (appRole as TeamRole) : "restricted";
-  const invitedRole = user?.user_metadata?.role as string | undefined;
-  if (invitedRole && TEAM_ROLES.has(invitedRole)) return "restricted";
-  return null;
+  if (isOwner(user)) return null;
+  const appRole = user?.app_metadata?.app_role;
+  return isTeamRole(appRole) ? appRole : "restricted";
 }
 
 /**
@@ -46,8 +74,7 @@ export function forbidUnlessRole(user: RoleCarrier, allowed: readonly TeamRole[]
 }
 
 /**
- * Returns a 403 response if the user is a team member (not an admin).
- * Returns null if the user is allowed through (admin / owner).
+ * Returns a 403 response unless the user is the owner.
  * Usage: const blocked = forbidTeamMember(user); if (blocked) return blocked;
  */
 export function forbidTeamMember(user: RoleCarrier) {

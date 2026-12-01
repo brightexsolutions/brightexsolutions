@@ -38,6 +38,8 @@ function JoinContent() {
   const [initialising, setInitialising] = useState(true);
   const [sessionReady, setSessionReady] = useState(false);
   const [linkExpired, setLinkExpired] = useState(false);
+  // The role the server confirmed from the invite; the URL value is only a label until then.
+  const [portalRole, setPortalRole] = useState(role);
 
   useEffect(() => {
     // Use @supabase/ssr's createBrowserClient so the session is stored in cookies.
@@ -55,17 +57,6 @@ function JoinContent() {
       setInitialising(false);
       setLinkExpired(true);
     }, 10000);
-
-    // Listen for USER_UPDATED (fired after updateUser() sets the password).
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
-      if (event === "USER_UPDATED") {
-        // Complete server-side registration: create team_members record + set app_metadata
-        fetch("/api/team/register", { method: "POST" }).catch(() => {});
-        setSuccess(true);
-        clearTimeout(fallbackTimer);
-        setTimeout(() => router.push(roleRedirects[role] ?? "/work"), 2000);
-      }
-    });
 
     // Explicitly parse the #access_token hash that Supabase puts in the URL.
     // More reliable than auto-detection; works regardless of flowType setting.
@@ -104,10 +95,9 @@ function JoinContent() {
     }
 
     return () => {
-      subscription.unsubscribe();
       clearTimeout(fallbackTimer);
     };
-  }, [role, router]);
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -131,8 +121,23 @@ function JoinContent() {
         setError(updateError.message);
         return;
       }
+      // Complete server-side registration before leaving this page: it creates
+      // the team_members record and sets the role from the invite the owner
+      // sent. The portals refuse the account until this has succeeded.
+      const res = await fetch("/api/team/register", { method: "POST" });
+      const body = (await res.json().catch(() => ({}))) as { role?: string };
+      if (!res.ok) {
+        setError(
+          res.status === 403
+            ? `Your password is saved, but this invite is no longer open. Please ask the ${SITE_NAME} team to send a new one.`
+            : "Your password is saved, but we could not finish setting up your account. Please try again."
+        );
+        return;
+      }
+      const confirmedRole = body.role && roleRedirects[body.role] ? body.role : role;
+      setPortalRole(confirmedRole);
       setSuccess(true);
-      setTimeout(() => router.push(roleRedirects[role] ?? "/work"), 2000);
+      setTimeout(() => router.push(roleRedirects[confirmedRole] ?? "/work"), 2000);
     } catch {
       setError("Something went wrong. Please try again.");
     } finally {
@@ -191,7 +196,7 @@ function JoinContent() {
                 <CheckCircle2 size={28} className="text-emerald-400" />
               </div>
               <h1 className="font-display text-xl font-bold text-white mb-2">You&apos;re all set!</h1>
-              <p className="text-white/60 text-sm">Redirecting you to your {roleLabels[role] ?? "portal"}…</p>
+              <p className="text-white/60 text-sm">Redirecting you to your {roleLabels[portalRole] ?? "portal"}…</p>
             </div>
           ) : (
             <>
