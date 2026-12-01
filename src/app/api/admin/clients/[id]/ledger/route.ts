@@ -40,7 +40,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const [clientRes, projectsRes, invoicesRes, subsRes, docsRes, commsRes] = await Promise.all([
     supabase.from("clients").select("*").eq("id", id).is("deleted_at", null).single(),
     supabase.from("projects")
-      .select("id, name, type, status, budget, start_date, end_date, created_at, is_retainer, retainer_cycle, monthly_rate, retainer_status, retainer_started_on, retainer_ended_on, retainer_next_billing_date, retainer_amount, retainer_due_days, retainer_scope, converted_from_project_id, source_document_id, consultancy_rate_history(id, monthly_rate, effective_from, notes)")
+      .select("id, name, type, status, budget, start_date, end_date, created_at, is_retainer, retainer_cycle, monthly_rate, retainer_status, retainer_started_on, retainer_ended_on, retainer_end_reason, retainer_next_billing_date, retainer_amount, retainer_due_days, retainer_scope, converted_from_project_id, source_document_id, consultancy_rate_history(id, monthly_rate, effective_from, notes)")
       .eq("client_id", id).is("deleted_at", null).order("created_at", { ascending: false }),
     supabase.from("invoices")
       .select("id, invoice_number, total, status, due_date, sent_at, created_at, project_id, items, retainer_period_start, retainer_period_end, subscription_id, subscription_renewal_date, schedule_stage, schedule_total, payments(id, amount, method, reference, date, confirmation_sent, deleted_at)")

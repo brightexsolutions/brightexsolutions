@@ -13,7 +13,12 @@ import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { forbidTeamMember } from "@/lib/role-guard";
 import { logAction } from "@/lib/audit";
-import { periodAmount, todayIso, type RetainerCycle } from "@/lib/retainer";
+import { formatDate, periodAmount, todayIso, type RetainerCycle } from "@/lib/retainer";
+import { transporter, SENDERS } from "@/lib/mail";
+import { BUSINESS_PHONE, whatsappUrl } from "@/lib/constants";
+import { emailTemplate, emailParagraph, emailInfoCard, emailDivider, emailSignoff, escapeHtml } from "@/lib/email-templates";
+import { resolveCc } from "@/lib/cc-recipients";
+import { greetingName } from "@/lib/greeting";
 
 const UpdateRetainerSchema = z.object({
   action: z.enum(["pause", "resume", "end"]).optional(),
@@ -24,6 +29,11 @@ const UpdateRetainerSchema = z.object({
   next_billing_date: z.string().date().optional(),
   due_days: z.number().int().min(0).max(90).optional(),
   scope: z.string().max(2000).trim().optional(),
+  // For action "end".
+  end_date: z.string().date().optional(),
+  end_reason: z.string().max(500).trim().optional(),
+  cancel_drafts: z.boolean().optional(),
+  notify_client: z.boolean().optional(),
 });
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -46,25 +56,38 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
   const update: Record<string, unknown> = {};
   const notes: string[] = [];
+  let endDate: string | null = null;
+  let endsLater = false;
 
   if (input.action === "pause") {
     update.retainer_status = "paused";
     notes.push("Billing paused");
   } else if (input.action === "resume") {
+    // Also how an ended retainer is reopened and a scheduled ending withdrawn.
     update.retainer_status = "active";
     update.retainer_ended_on = null;
+    update.retainer_end_reason = null;
+    if (before.retainer_status === "ended") update.status = "live";
     // Resume from today rather than from where it stopped: the gap was not
     // worked, so it is not billed. Back-billing is a decision, made by setting
     // the date by hand.
     if (!input.next_billing_date && (!before.retainer_next_billing_date || before.retainer_next_billing_date < todayIso())) {
       update.retainer_next_billing_date = todayIso();
     }
-    notes.push("Billing resumed");
+    notes.push(before.retainer_status === "ended" ? "Retainer reopened" : before.retainer_ended_on ? "Ending withdrawn" : "Billing resumed");
   } else if (input.action === "end") {
-    update.retainer_status = "ended";
-    update.retainer_ended_on = todayIso();
-    update.status = "completed";
-    notes.push("Retainer ended");
+    // The last day of service. Today or earlier ends it now; a later date
+    // leaves it running, and billing, until that day.
+    endDate = input.end_date ?? todayIso();
+    endsLater = endDate > todayIso();
+    update.retainer_ended_on = endDate;
+    update.retainer_end_reason = input.end_reason || null;
+    if (!endsLater) {
+      update.retainer_status = "ended";
+      update.status = "completed";
+    }
+    notes.push(endsLater ? `Retainer set to end on ${formatDate(endDate)}` : `Retainer ended, last day ${formatDate(endDate)}`);
+    if (input.end_reason) notes.push(`Reason: ${input.end_reason}`);
   }
 
   const cycle = (input.cycle ?? before.retainer_cycle ?? "monthly") as RetainerCycle;
@@ -94,13 +117,63 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     notes.push(`Rate changed from KES ${Number(before.monthly_rate ?? 0).toLocaleString("en-KE")} to KES ${input.monthly_rate.toLocaleString("en-KE")} a month`);
   }
 
+  // ── Ending: unsent drafts, and telling the client ──────────────────────────
+  let cancelledDrafts = 0;
+  let emailed = false;
+  if (input.action === "end" && endDate) {
+    if (input.cancel_drafts) {
+      // Only drafts. An invoice that has been sent is a claim the client has
+      // seen, and ending the retainer does not withdraw it.
+      const { data: cancelled } = await supabase
+        .from("invoices")
+        .update({ status: "cancelled" })
+        .eq("project_id", id)
+        .eq("status", "draft")
+        .not("retainer_period_start", "is", null)
+        .is("deleted_at", null)
+        .select("id");
+      cancelledDrafts = cancelled?.length ?? 0;
+      if (cancelledDrafts) notes.push(`${cancelledDrafts} unsent draft invoice${cancelledDrafts === 1 ? "" : "s"} cancelled`);
+    }
+
+    if (input.notify_client && before.client_id) {
+      const { data: client } = await supabase.from("clients").select("name, company, email").eq("id", before.client_id).single();
+      if (client?.email) {
+        const html = emailTemplate({
+          title: `Your retainer with us is ending: ${before.name}`,
+          subtitle: before.name as string,
+          preheader: `${before.name} ends on ${formatDate(endDate)}`,
+          heroLabel: "Retainer ending",
+          heroTitle: `Thank you,\n${greetingName(client.name as string, client.company as string | null)}.`,
+          body:
+            emailParagraph(`This confirms that <strong>${escapeHtml(before.name as string)}</strong> ${endsLater ? "will end" : "has ended"}, with <strong>${formatDate(endDate)}</strong> as its last day.`) +
+            emailInfoCard("📁", "Retainer", escapeHtml(before.name as string)) +
+            emailInfoCard("📅", "Last day", formatDate(endDate)) +
+            emailParagraph("No further retainer invoices will be raised after that date. Any invoice already sent to you remains payable as normal.") +
+            emailDivider() +
+            emailParagraph(
+              `It has been a pleasure looking after this for you. If you need us again, reply to this email or reach us on WhatsApp: <a href="${whatsappUrl()}" style="color:#f9a825;font-weight:600">${BUSINESS_PHONE}</a>`
+            ) +
+            emailSignoff(),
+        });
+        emailed = await transporter.sendMail({
+          from: SENDERS.info,
+          to: client.email as string,
+          cc: await resolveCc({ clientId: before.client_id as string, scope: "projects", to: client.email as string }),
+          subject: `Your retainer with us is ending: ${before.name}`,
+          html,
+        }).then(() => true).catch(() => false);
+      }
+    }
+  }
+
   if (input.action && before.client_id) {
     await supabase.from("communications").insert({
       client_id: before.client_id,
       type: "email",
-      subject: `${notes[0]}: ${before.name} (client not emailed)`,
+      subject: emailed ? `Retainer ending notice sent: ${before.name}, last day ${formatDate(endDate as string)}` : `${notes[0]}: ${before.name} (client not emailed)`,
       direction: "out",
-      status: "logged",
+      status: emailed ? "sent" : "logged",
     });
   }
 
@@ -114,5 +187,5 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     notes: notes.join(" · ") || "Retainer terms updated",
   });
 
-  return NextResponse.json({ data });
+  return NextResponse.json({ data, cancelled_drafts: cancelledDrafts, emailed, ends_later: endsLater });
 }

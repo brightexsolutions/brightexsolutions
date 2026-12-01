@@ -103,6 +103,8 @@ export type RetainerProject = {
   retainer_cycle: RetainerCycle | null;
   retainer_status: RetainerStatus | null;
   retainer_started_on: string | null;
+  /** Last day of service. May be in the future: the retainer runs, and bills, until then. */
+  retainer_ended_on?: string | null;
   retainer_next_billing_date: string | null;
   retainer_amount: number | null;
   retainer_due_days: number | null;
@@ -111,7 +113,7 @@ export type RetainerProject = {
 };
 
 export const RETAINER_PROJECT_COLUMNS =
-  "id, name, client_id, is_retainer, retainer_cycle, retainer_status, retainer_started_on, retainer_next_billing_date, retainer_amount, retainer_due_days, retainer_scope, monthly_rate";
+  "id, name, client_id, is_retainer, retainer_cycle, retainer_status, retainer_started_on, retainer_ended_on, retainer_next_billing_date, retainer_amount, retainer_due_days, retainer_scope, monthly_rate";
 
 export type RaiseResult =
   | { ok: true; invoice: { id: string; invoice_number: string; total: number; due_date: string | null }; period?: { start: string; end: string }; nextBillingDate?: string }
@@ -139,6 +141,18 @@ export async function raiseRetainerInvoice(supabase: Db, project: RetainerProjec
   const anchor = project.retainer_started_on ?? start;
   const period = periodFor(anchor, start, cycle);
   const label = periodLabel(period.start, period.end);
+
+  // A retainer ended with notice keeps billing up to its last day and not a
+  // period beyond it.
+  if (project.retainer_ended_on && period.start > project.retainer_ended_on) {
+    // Closed only once the last day has actually passed: drafting early must
+    // not cut short a retainer that still has days to run.
+    if (project.retainer_ended_on < todayIso()) {
+      await supabase.from("projects").update({ retainer_status: "ended", status: "completed" }).eq("id", project.id);
+    }
+    return { ok: false, reason: "not_billable", message: `This retainer's last day is ${formatDate(project.retainer_ended_on)}, so there is nothing further to invoice.` };
+  }
+
   const dueDate = addDays(todayIso() > period.start ? todayIso() : period.start, project.retainer_due_days ?? 7);
 
   const { data: invoice, error } = await insertNumberedInvoice<Raised>(supabase, {

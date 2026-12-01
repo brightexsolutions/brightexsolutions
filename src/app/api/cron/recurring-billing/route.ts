@@ -79,6 +79,24 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  // Retainers ended with notice whose last day has now passed.
+  const { data: closed } = await supabase
+    .from("projects")
+    .update({ retainer_status: "ended", status: "completed" })
+    .eq("is_retainer", true)
+    .eq("retainer_status", "active")
+    .lt("retainer_ended_on", today)
+    .select("id, name");
+  for (const p of closed ?? []) {
+    await logSystemAction({
+      action: "updated",
+      entity_type: "project",
+      entity_id: p.id as string,
+      entity_label: p.name as string,
+      notes: "Retainer ended: its last day has passed.",
+    });
+  }
+
   // ── Subscriptions billed on to a client ────────────────────────────────────
   const { data: subs, error: subError } = await supabase
     .from("subscriptions")
@@ -115,6 +133,7 @@ export async function GET(request: NextRequest) {
     retainers_checked: retainers?.length ?? 0,
     subscriptions_checked: subs?.length ?? 0,
     raised: raised.length,
+    retainers_closed: closed?.length ?? 0,
     details: raised,
     skipped,
   });

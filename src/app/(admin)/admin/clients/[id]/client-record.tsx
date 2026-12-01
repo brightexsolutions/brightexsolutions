@@ -47,7 +47,7 @@ type LedgerPayment = {
 type LedgerProject = { id: string; name: string; type: string | null; status: string; budget: number | null; start_date: string | null; end_date: string | null };
 type LedgerRetainer = LedgerProject & {
   retainer_cycle: Cycle | null; monthly_rate: number | null; retainer_status: "active" | "paused" | "ended" | null;
-  retainer_started_on: string | null; retainer_ended_on: string | null; retainer_next_billing_date: string | null;
+  retainer_started_on: string | null; retainer_ended_on: string | null; retainer_end_reason?: string | null; retainer_next_billing_date: string | null;
   retainer_amount: number | null; retainer_due_days: number | null; retainer_scope: string | null;
   continues_from: string | null; periods: LedgerInvoice[];
   consultancy_rate_history?: { id: string; monthly_rate: number; effective_from: string; notes: string | null }[];
@@ -132,6 +132,7 @@ export function ClientRecord({ clientId }: { clientId: string }) {
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [startOpen, setStartOpen] = useState(false);
   const [rateTarget, setRateTarget] = useState<LedgerRetainer | null>(null);
+  const [endTarget, setEndTarget] = useState<LedgerRetainer | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
 
   const load = useCallback(async () => {
@@ -170,15 +171,19 @@ export function ClientRecord({ clientId }: { clientId: string }) {
     await act(`send-${inv.id}`, `/api/admin/invoices/${inv.id}/send`, { method: "POST" }, `${inv.invoice_number} sent to ${ledger.client.email}.`);
   }
 
-  async function retainerAction(r: LedgerRetainer, action: "pause" | "resume" | "end") {
-    const prompts = {
-      pause: `Pause billing for ${r.name}? No further invoices are drafted until you resume it. Invoices already raised are unaffected.`,
-      resume: `Resume billing for ${r.name}? The next period starts today unless you set another date.`,
-      end: `End ${r.name}? No further invoices are drafted and the retainer is marked completed. Invoices already raised stay as they are.`,
-    };
-    if (!await confirm({ message: prompts[action] })) return;
+  async function retainerAction(r: LedgerRetainer, action: "pause" | "resume") {
+    const reopening = r.retainer_status === "ended";
+    const withdrawing = r.retainer_status === "active" && !!r.retainer_ended_on;
+    const prompt = action === "pause"
+      ? `Pause billing for ${r.name}? No further invoices are drafted until you resume it. Invoices already raised are unaffected.`
+      : reopening
+        ? `Reopen ${r.name}? It becomes active again and its next period starts today unless you set another date. The client is not emailed.`
+        : withdrawing
+          ? `Keep ${r.name} running? Its end date of ${day(r.retainer_ended_on)} is removed and billing carries on as before.`
+          : `Resume billing for ${r.name}? The next period starts today unless you set another date.`;
+    if (!await confirm({ message: prompt })) return;
     await act(`${action}-${r.id}`, `/api/admin/retainers/${r.id}`, { method: "PATCH", body: JSON.stringify({ action }) },
-      action === "pause" ? "Billing paused." : action === "resume" ? "Billing resumed." : "Retainer ended.");
+      action === "pause" ? "Billing paused." : reopening ? "Retainer reopened." : withdrawing ? "End date removed. The retainer carries on." : "Billing resumed.");
   }
 
   if (loading) {
@@ -471,19 +476,20 @@ export function ClientRecord({ clientId }: { clientId: string }) {
           {retainers.map((r) => {
             const cycle = r.retainer_cycle ?? "monthly";
             const status = r.retainer_status ?? "active";
+            const ending = status !== "ended" && !!r.retainer_ended_on;
             return (
               <Card key={r.id} className="p-5">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="font-display text-lg font-bold text-foreground">{r.name}</h2>
-                      <Pill className={status === "active" ? "bg-emerald-400/10 text-emerald-700 dark:text-emerald-400" : status === "paused" ? "bg-amber-400/10 text-amber-700 dark:text-amber-400" : "bg-muted text-muted-foreground"}>
-                        {status === "active" ? "Active" : status === "paused" ? "Billing paused" : `Ended ${day(r.retainer_ended_on)}`}
+                      <Pill className={status === "ended" ? "bg-muted text-muted-foreground" : ending || status === "paused" ? "bg-amber-400/10 text-amber-700 dark:text-amber-400" : "bg-emerald-400/10 text-emerald-700 dark:text-emerald-400"}>
+                        {status === "ended" ? `Ended ${day(r.retainer_ended_on)}` : ending ? `Ending ${day(r.retainer_ended_on)}` : status === "paused" ? "Billing paused" : "Active"}
                       </Pill>
                     </div>
                     {r.continues_from && <p className="mt-1 text-xs text-muted-foreground">Continues from the one-time project “{r.continues_from}”.</p>}
                   </div>
-                  {status !== "ended" && (
+                  {status !== "ended" ? (
                     <div className="flex flex-wrap items-center gap-2">
                       <Button variant="outline" size="sm" disabled={busy === `bill-${r.id}` || status === "paused"}
                         title={status === "paused" ? "Resume billing first" : "Draft the next period's invoice now instead of waiting for its billing date"}
@@ -492,18 +498,44 @@ export function ClientRecord({ clientId }: { clientId: string }) {
                       </Button>
                       <Button variant="outline" size="sm" onClick={() => setRateTarget(r)}><TrendingUp size={13} />Change terms</Button>
                       {status === "active"
-                        ? <Button variant="outline" size="sm" onClick={() => retainerAction(r, "pause")}><Pause size={13} />Pause</Button>
-                        : <Button variant="outline" size="sm" onClick={() => retainerAction(r, "resume")}><Play size={13} />Resume</Button>}
-                      <Button variant="outline" size="sm" onClick={() => retainerAction(r, "end")}><CircleStop size={13} />End</Button>
+                        ? <Button variant="outline" size="sm" onClick={() => retainerAction(r, "pause")} title="Stop drafting invoices for a while without ending the retainer"><Pause size={13} />Pause billing</Button>
+                        : <Button variant="outline" size="sm" onClick={() => retainerAction(r, "resume")}><Play size={13} />Resume billing</Button>}
+                      {!ending && (
+                        <Button variant="outline" size="sm" onClick={() => setEndTarget(r)}
+                          className="border-red-500/40 text-red-600 hover:bg-red-500/10 hover:text-red-600 dark:text-red-400">
+                          <CircleStop size={13} />End retainer
+                        </Button>
+                      )}
                     </div>
+                  ) : (
+                    <Button variant="outline" size="sm" onClick={() => retainerAction(r, "resume")}><Play size={13} />Reopen retainer</Button>
                   )}
                 </div>
+
+                {ending && (
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3">
+                    <p className="text-sm text-amber-800 dark:text-amber-300">
+                      This retainer ends on <strong>{day(r.retainer_ended_on)}</strong>. It bills as normal until then, and no period starting after that date is invoiced.
+                      {r.retainer_end_reason ? ` Reason: ${r.retainer_end_reason}` : ""}
+                    </p>
+                    <div className="flex gap-2">
+                      <Button variant="outline" size="sm" onClick={() => setEndTarget(r)}>Change end date</Button>
+                      <Button variant="outline" size="sm" onClick={() => retainerAction(r, "resume")}>Keep it running</Button>
+                    </div>
+                  </div>
+                )}
+                {status === "ended" && (
+                  <p className="mt-4 rounded-lg bg-muted/50 px-4 py-3 text-sm text-muted-foreground">
+                    Ended with {day(r.retainer_ended_on)} as its last day. No further invoices are drafted. Invoices already sent stay payable.
+                    {r.retainer_end_reason ? ` Reason: ${r.retainer_end_reason}` : ""}
+                  </p>
+                )}
 
                 <dl className="mt-5 grid grid-cols-2 md:grid-cols-4 gap-x-6 gap-y-4">
                   {[
                     ["Fee", `${kes(r.retainer_amount)} per ${CYCLE_UNIT[cycle]}`],
                     ["Started", day(r.retainer_started_on)],
-                    ["Next invoice", status === "active" ? (r.retainer_next_billing_date ? day(r.retainer_next_billing_date) : "Not set") : "-"],
+                    ["Next invoice", status !== "active" ? "-" : !r.retainer_next_billing_date ? "Not set" : r.retainer_ended_on && r.retainer_next_billing_date > r.retainer_ended_on ? "None, ends first" : day(r.retainer_next_billing_date)],
                     ["Payment terms", `${r.retainer_due_days ?? 7} days`],
                     ["Periods billed", String(r.totals.periods_billed)],
                     ["Billed", kes(r.totals.billed)],
@@ -703,6 +735,14 @@ export function ClientRecord({ clientId }: { clientId: string }) {
         retainer={rateTarget}
         onClose={() => setRateTarget(null)}
         onSaved={async () => { setRateTarget(null); setNotice({ tone: "ok", text: "Retainer terms updated. They apply from the next invoice drafted." }); await load(); }}
+      />
+
+      <EndRetainerDialog
+        key={endTarget?.id ?? "no-end"}
+        retainer={endTarget}
+        clientEmail={client.email}
+        onClose={() => setEndTarget(null)}
+        onEnded={async (text) => { setEndTarget(null); setNotice({ tone: "ok", text }); await load(); }}
       />
 
       <EmailComposer
@@ -968,6 +1008,146 @@ function RetainerTermsDialog({ retainer, onClose, onSaved }: { retainer: LedgerR
           <div className="flex justify-end gap-3 pt-1">
             <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={saving} className="bg-brand-gold text-brand-navy hover:bg-brand-gold-hover">{saving ? "Saving…" : "Save terms"}</Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ─── End retainer ────────────────────────────────────────────────────────────
+
+/**
+ * Ending is the one retainer action with consequences in three places at once
+ * (future billing, invoices already drafted, and what the client is told), so
+ * it gets a dialog that states each of them instead of a yes/no prompt.
+ */
+function EndRetainerDialog({ retainer, clientEmail, onClose, onEnded }: {
+  retainer: LedgerRetainer | null; clientEmail: string | null; onClose: () => void; onEnded: (message: string) => void;
+}) {
+  const today = todayIso();
+  // The end of the period most recently invoiced: the natural last day when a
+  // client gives notice, because it is what they have already been billed to.
+  const paidThrough = (retainer?.periods ?? [])
+    .filter((p) => p.status !== "cancelled" && p.retainer_period_end)
+    .map((p) => p.retainer_period_end as string)
+    .sort()
+    .pop() ?? null;
+  const canEndAtPeriod = !!paidThrough && paidThrough > today;
+
+  const [when, setWhen] = useState<"today" | "period" | "date">(retainer?.retainer_ended_on && retainer.retainer_ended_on > today ? "date" : "today");
+  const [date, setDate] = useState(retainer?.retainer_ended_on ?? today);
+  const [reason, setReason] = useState(retainer?.retainer_end_reason ?? "");
+  const [cancelDrafts, setCancelDrafts] = useState(true);
+  const [notify, setNotify] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  if (!retainer) return null;
+
+  const endDate = when === "today" ? today : when === "period" ? (paidThrough as string) : date;
+  const endsLater = endDate > today;
+  const drafts = retainer.periods.filter((p) => p.status === "draft");
+  const draftsValue = drafts.reduce((sum, p) => sum + p.total, 0);
+  const owed = retainer.totals.outstanding;
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!retainer) return;
+    setSaving(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/admin/retainers/${retainer.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "end",
+          end_date: endDate,
+          end_reason: reason || undefined,
+          cancel_drafts: drafts.length > 0 && cancelDrafts,
+          notify_client: notify,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) { setError(json.error ?? "Could not end the retainer."); return; }
+      onEnded([
+        endsLater ? `${retainer.name} will end on ${day(endDate)} and bills as normal until then.` : `${retainer.name} has ended.`,
+        json.cancelled_drafts ? `${json.cancelled_drafts} unsent draft invoice${json.cancelled_drafts === 1 ? "" : "s"} cancelled.` : "",
+        notify ? (json.emailed ? "The client has been emailed." : "The email to the client could not be sent.") : "The client was not emailed.",
+      ].filter(Boolean).join(" "));
+    } catch { setError("Network error."); }
+    finally { setSaving(false); }
+  }
+
+  const choice = (value: "today" | "period" | "date", title: string, detail: string) => (
+    <label className={cn("flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm cursor-pointer transition-colors",
+      when === value ? "border-brand-gold bg-brand-gold/5" : "border-border hover:bg-muted/40")}>
+      <input type="radio" name="end-when" className="mt-1 accent-brand-gold" checked={when === value} onChange={() => setWhen(value)} />
+      <span><span className="font-medium text-foreground">{title}</span><span className="block text-[11px] text-muted-foreground">{detail}</span></span>
+    </label>
+  );
+
+  return (
+    <Dialog open={!!retainer} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader><DialogTitle>End retainer: {retainer.name}</DialogTitle></DialogHeader>
+        <form onSubmit={submit} className="space-y-5 mt-2">
+          <div className="space-y-2">
+            <Label>When is the last day?</Label>
+            {choice("today", "Today", "Ends now. Nothing further is invoiced.")}
+            {canEndAtPeriod && choice("period", `End of the period already invoiced (${day(paidThrough)})`, "The client keeps what they have been billed for, and nothing after it is invoiced.")}
+            {choice("date", "On a date I choose", "For a notice period. It keeps running and billing until that day.")}
+            {when === "date" && (
+              <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} required className="mt-1" />
+            )}
+          </div>
+
+          <div className="rounded-lg bg-muted/50 px-4 py-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-2">What happens</p>
+            <ul className="space-y-1.5 text-sm text-foreground list-disc pl-4">
+              <li>{endsLater
+                ? <>It stays active until <strong>{day(endDate)}</strong>, then closes on its own. No period starting after that date is invoiced.</>
+                : <>It ends with <strong>{day(endDate)}</strong> as its last day, and no further invoices are drafted.</>}</li>
+              <li>{owed > 0
+                ? <>Invoices already sent stay payable: <strong>{kes(owed)}</strong> is still outstanding and will keep being chased.</>
+                : <>There are no unpaid sent invoices on this retainer.</>}</li>
+              <li>The retainer, its invoices and its payment history stay on the client record. You can reopen it later.</li>
+              <li>The client&apos;s projects, subscriptions and other invoices are not touched.</li>
+            </ul>
+          </div>
+
+          {drafts.length > 0 && (
+            <label className="flex items-start gap-2 text-sm cursor-pointer">
+              <input type="checkbox" className="mt-1 accent-brand-gold" checked={cancelDrafts} onChange={(e) => setCancelDrafts(e.target.checked)} />
+              <span>Cancel the {drafts.length} unsent draft invoice{drafts.length === 1 ? "" : "s"} ({kes(draftsValue)})
+                <span className="block text-[11px] text-muted-foreground">
+                  {drafts.map((d) => `${d.invoice_number} for ${periodLabel(d.retainer_period_start, d.retainer_period_end)}`).join(", ")}. Untick to keep them and send them yourself.
+                </span>
+              </span>
+            </label>
+          )}
+
+          <div className="space-y-1.5">
+            <Label>Reason</Label>
+            <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Client is taking maintenance in-house" />
+            <p className="text-[11px] text-muted-foreground">Kept on the record and in the activity log. Not shown to the client.</p>
+          </div>
+
+          <label className={cn("flex items-start gap-2 text-sm", clientEmail ? "cursor-pointer" : "opacity-60")}>
+            <input type="checkbox" className="mt-1 accent-brand-gold" disabled={!clientEmail} checked={notify} onChange={(e) => setNotify(e.target.checked)} />
+            <span>Email the client a confirmation that it is ending
+              <span className="block text-[11px] text-muted-foreground">
+                {clientEmail ? `Sends now to ${clientEmail}: the last day, and that invoices already sent remain payable.` : "This client has no email address."}
+              </span>
+            </span>
+          </label>
+
+          {error && <p className="text-sm text-red-500">{error}</p>}
+          <div className="flex justify-end gap-3">
+            <Button type="button" variant="outline" onClick={onClose}>Keep the retainer</Button>
+            <Button type="submit" disabled={saving || (when === "date" && !date)} className="bg-red-600 text-white hover:bg-red-700">
+              {saving ? "Ending…" : endsLater ? `End on ${day(endDate)}` : "End retainer now"}
+            </Button>
           </div>
         </form>
       </DialogContent>
