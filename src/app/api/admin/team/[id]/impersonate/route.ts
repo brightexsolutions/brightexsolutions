@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { logAction } from "@/lib/audit";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const ROLE_PORTAL: Record<string, string> = {
   subcontractor: "/work",
@@ -19,6 +20,7 @@ export async function POST(
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const supabase = createAdminClient();
   const { id } = await params;

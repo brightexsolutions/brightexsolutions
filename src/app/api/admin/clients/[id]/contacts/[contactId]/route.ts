@@ -4,6 +4,7 @@ import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { logAction } from "@/lib/audit";
 import { CC_SCOPES, CC_SCOPE_ALL, contactLabel } from "@/lib/cc-recipients";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,7 @@ export async function PATCH(
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id, contactId } = await params;
 
@@ -73,6 +75,7 @@ export async function DELETE(
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id, contactId } = await params;
   const supabase = createAdminClient();

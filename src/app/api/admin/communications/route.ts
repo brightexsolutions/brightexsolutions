@@ -8,6 +8,7 @@ import { emailTemplate, emailBodyFromPlainText, emailButton } from "@/lib/email-
 import { compressFile, mimeToExt } from "@/lib/compress";
 import { SITE_URL } from "@/lib/constants";
 import { resolveCc, describeCc, dedupeCc, CC_SCOPES } from "@/lib/cc-recipients";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const SENDER_KEYS = Object.keys(SENDERS) as [keyof typeof SENDERS, ...(keyof typeof SENDERS)[]];
 
@@ -51,6 +52,7 @@ export async function GET(request: NextRequest) {
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user, ["support"]); if (blocked) return blocked;
 
   const { searchParams } = new URL(request.url);
   const type = searchParams.get("type");
@@ -89,10 +91,18 @@ export async function POST(request: NextRequest) {
     : null);
 
   if (!actor) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user, ["support"]); if (blocked) return blocked;
 
   const body = await request.json().catch(() => ({}));
   const result = CommSchema.safeParse(body);
   if (!result.success) return NextResponse.json({ error: "Invalid input", details: result.error.flatten() }, { status: 400 });
+
+  // Support logs calls, meetings and messages against a client. Sending an
+  // email from a company address stays with the owner, so a support login
+  // cannot be used to mail arbitrary recipients.
+  if (result.data.send_email && forbidUnlessRole(user, [])) {
+    return NextResponse.json({ error: "Your role can log contact but cannot send email from here." }, { status: 403 });
+  }
 
   let recipientEmail = result.data.to_email?.trim() || null;
   let recipientName = result.data.to_name?.trim();

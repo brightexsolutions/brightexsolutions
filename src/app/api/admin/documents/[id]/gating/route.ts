@@ -26,6 +26,7 @@ import { rateLimit } from "@/lib/rate-limit";
 import { logAction } from "@/lib/audit";
 import { isBlockDocument } from "@/lib/document-html/blocks";
 import type { BlockDocument } from "@/lib/document-html/blocks";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +47,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   if (limited) return limited;
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const parsed = GatingSchema.safeParse(await request.json().catch(() => ({})));

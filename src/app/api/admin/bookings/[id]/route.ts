@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const UpdateSchema = z.object({
   status: z.enum(["pending", "confirmed", "cancelled", "completed"]).optional(),
@@ -20,6 +21,7 @@ export async function PATCH(
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const body = await request.json().catch(() => ({}));
@@ -53,6 +55,7 @@ export async function DELETE(
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const { error } = await supabase.from("bookings").update({ deleted_at: new Date().toISOString() }).eq("id", id);

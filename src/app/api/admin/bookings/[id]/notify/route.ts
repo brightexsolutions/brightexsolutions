@@ -20,6 +20,7 @@ import {
   emailSignoff,
 } from "@/lib/email-templates";
 import { resolveCc } from "@/lib/cc-recipients";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const purposeLabels: Record<string, string> = {
   intro_call: "Intro Call",
@@ -38,6 +39,7 @@ export async function POST(
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const body = await request.json().catch(() => ({}));

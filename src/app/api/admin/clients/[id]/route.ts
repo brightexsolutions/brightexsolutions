@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { logAction } from "@/lib/audit";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const UpdateClientSchema = z.object({
   name: z.string().min(1).max(200).trim().optional(),
@@ -22,6 +23,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user, ["support"]); if (blocked) return blocked;
 
   const { id } = await params;
   const { data, error } = await supabase.from("clients").select("*, projects(*), invoices(*), communications(*)").eq("id", id).single();
@@ -37,6 +39,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const body = await request.json().catch(() => ({}));
@@ -75,6 +78,7 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const { data: client } = await supabase.from("clients").select("name").eq("id", id).single();

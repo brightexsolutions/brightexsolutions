@@ -13,6 +13,7 @@ import { callAI, ADMIN_SYSTEM_PROMPT, AI_MODELS, isAIAvailable, GeminiRateLimite
 import { recordAiFailure, recordAiRecovery } from "@/lib/ai-monitor";
 import { getActionCandidates } from "@/lib/ops-candidates";
 import type { AIProvider } from "@/types";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const FALLBACK_TOPICS = [
   { topic: "Before/after of a recent website redesign", angle: "Visual proof of quality: strongest for engagement." },
@@ -27,6 +28,7 @@ export async function GET(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const supabase = createAdminClient();
   const candidates = await getActionCandidates(supabase);

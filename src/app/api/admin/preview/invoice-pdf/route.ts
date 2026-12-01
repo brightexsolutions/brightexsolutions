@@ -6,6 +6,7 @@ import type { ReactElement, JSXElementConstructor } from "react";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { InvoicePDFDocument, type InvoicePaymentSettings } from "@/components/admin/invoice-pdf";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const PAYMENT_SETTING_KEYS: (keyof InvoicePaymentSettings)[] = [
   "invoice_mpesa_number", "invoice_mpesa_name",
@@ -43,6 +44,7 @@ export async function GET(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const supabase = createAdminClient();
   const { data: settingsRows } = await supabase

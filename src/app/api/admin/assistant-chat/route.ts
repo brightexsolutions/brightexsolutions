@@ -15,6 +15,7 @@ import { callAI, AI_MODELS, isAIAvailable, GeminiRateLimitedError, BRIGHTEX_WRIT
 import { recordAiFailure, recordAiRecovery } from "@/lib/ai-monitor";
 import { getActionCandidates } from "@/lib/ops-candidates";
 import type { AIProvider } from "@/types";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const MessageSchema = z.object({ role: z.enum(["user", "assistant"]), content: z.string().max(2000) });
 const ChatSchema = z.object({
@@ -76,6 +77,7 @@ export async function POST(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const body = await request.json().catch(() => ({}));
   const result = ChatSchema.safeParse(body);

@@ -14,6 +14,7 @@ import { callAI, ADMIN_SYSTEM_PROMPT, AI_MODELS, isAIAvailable, GeminiRateLimite
 import { recordAiFailure, recordAiRecovery } from "@/lib/ai-monitor";
 import { getActionCandidates, type ActionCandidate } from "@/lib/ops-candidates";
 import type { AIProvider } from "@/types";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 // The dashboard calls this on every visit. The AI pass only re-ranks the same
 // candidates, so its answer is reused until the candidate set changes or the
@@ -28,6 +29,7 @@ export async function GET(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const supabase = createAdminClient();
   const candidates = await getActionCandidates(supabase);

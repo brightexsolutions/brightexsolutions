@@ -14,6 +14,7 @@ import { recordAiFailure, recordAiRecovery } from "@/lib/ai-monitor";
 import { getClientJourneySummary } from "@/lib/client-journey";
 import { buildIntakeBrief } from "@/lib/intake-schema";
 import type { AIProvider } from "@/types";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const limited = await rateLimit(request, "admin");
@@ -21,6 +22,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id: clientId } = await params;
   const intakeId = new URL(request.url).searchParams.get("intakeId");

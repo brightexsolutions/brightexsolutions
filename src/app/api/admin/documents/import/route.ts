@@ -24,6 +24,7 @@ import { rateLimit } from "@/lib/rate-limit";
 import { logAction } from "@/lib/audit";
 import { parseBlockDocument } from "@/lib/document-html/block-schema";
 import { documentTotal, needsFigureLock, fmtMoney } from "@/lib/document-html/blocks";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +51,7 @@ export async function POST(request: NextRequest) {
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const parsed = ImportSchema.safeParse(await request.json().catch(() => ({})));
   if (!parsed.success) {

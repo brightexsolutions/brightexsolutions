@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { checkSite } from "@/lib/site-health";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 export async function GET(request: NextRequest) {
   const limited = await rateLimit(request, "admin");
@@ -10,6 +11,7 @@ export async function GET(request: NextRequest) {
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { searchParams } = new URL(request.url);
   const siteId = searchParams.get("id");

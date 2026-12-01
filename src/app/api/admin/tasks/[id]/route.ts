@@ -4,6 +4,7 @@ import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { logAction } from "@/lib/audit";
 import { transporter, ADMIN_EMAIL } from "@/lib/mail";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const PatchSchema = z.object({
   title: z.string().min(1).max(200).trim().optional(),
@@ -27,6 +28,7 @@ export async function PATCH(
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const supabase = createAdminClient();
   const { id } = await params;
@@ -229,6 +231,7 @@ export async function DELETE(
 
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const supabase = createAdminClient();
   const { id } = await params;

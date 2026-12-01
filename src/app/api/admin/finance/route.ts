@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { logAction } from "@/lib/audit";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 const ExpenseSchema = z.object({
   description: z.string().min(1).max(300).trim(),
@@ -38,6 +39,7 @@ export async function GET(request: NextRequest) {
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user, ["finance"]); if (blocked) return blocked;
 
   const { searchParams } = new URL(request.url);
   const type = searchParams.get("type") ?? "summary";
@@ -87,6 +89,7 @@ export async function POST(request: NextRequest) {
   const { data: { user } } = await (await createClient()).auth.getUser();
   const supabase = createAdminClient();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user, ["finance"]); if (blocked) return blocked;
 
   const { searchParams } = new URL(request.url);
   const type = searchParams.get("type") ?? "expense";
@@ -94,6 +97,8 @@ export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => ({}));
 
   if (type === "income") {
+    // The finance portal records expenses only: income entries stay with the owner.
+    const ownerOnly = forbidUnlessRole(user); if (ownerOnly) return ownerOnly;
     const result = IncomeSchema.safeParse(body);
     if (!result.success) return NextResponse.json({ error: "Invalid input", details: result.error.flatten() }, { status: 400 });
 

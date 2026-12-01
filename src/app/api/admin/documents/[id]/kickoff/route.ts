@@ -18,6 +18,7 @@ import { rateLimit } from "@/lib/rate-limit";
 import { logAction } from "@/lib/audit";
 import { isBlockDocument, fmtKes } from "@/lib/document-html/blocks";
 import { planKickoff, planDates } from "@/lib/document-html/kickoff";
+import { forbidUnlessRole } from "@/lib/role-guard";
 
 export const dynamic = "force-dynamic";
 
@@ -63,6 +64,7 @@ export async function GET(request: NextRequest, { params }: Params) {
   if (limited) return limited;
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const { supabase, doc } = await loadAgreement(id);
@@ -96,6 +98,7 @@ export async function POST(request: NextRequest, { params }: Params) {
   if (limited) return limited;
   const { data: { user } } = await (await createClient()).auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorised" }, { status: 401 });
+  const blocked = forbidUnlessRole(user); if (blocked) return blocked;
 
   const { id } = await params;
   const parsed = CreateSchema.safeParse(await request.json().catch(() => ({})));
