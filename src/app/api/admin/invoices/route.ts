@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
-import { INVOICE_PREFIX } from "@/lib/constants";
+import { insertNumberedInvoice } from "@/lib/invoice-number";
 import { forbidTeamMember } from "@/lib/role-guard";
 
 const LineItemSchema = z.object({
@@ -156,21 +156,13 @@ export async function POST(request: NextRequest) {
     total: it.total ?? it.qty * it.unit_price,
   }));
 
-  // Auto-generate invoice number: {PREFIX}-{YEAR}-{SEQUENCE}, sequence resets each year
-  const year = new Date().getFullYear();
-  const yearStart = `${year}-01-01`;
-  const { count } = await supabase
-    .from("invoices")
-    .select("*", { count: "exact", head: true })
-    .is("deleted_at", null)
-    .gte("created_at", yearStart);
-  const invoiceNumber = `${INVOICE_PREFIX}-${year}-${String((count ?? 0) + 1).padStart(3, "0")}`;
-
-  const { data, error } = await supabase
-    .from("invoices")
-    .insert({ ...invoiceData, items, client_id: client_id ?? null, invoice_number: invoiceNumber })
-    .select("*, clients(id, name, email)")
-    .single();
+  // Numbered from the highest number issued this year, with a retry if two
+  // invoices are created at once. See lib/invoice-number.ts for why not a count.
+  const { data, error } = await insertNumberedInvoice<Record<string, unknown>>(
+    supabase,
+    { ...invoiceData, items, client_id: client_id ?? null },
+    "*, clients(id, name, email)"
+  );
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 

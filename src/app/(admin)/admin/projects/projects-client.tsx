@@ -1191,7 +1191,13 @@ export function ProjectsPageClient() {
                       </p>
                     </div>
                     <p className="text-xs text-muted-foreground mt-2">
-                      Create an invoice each billing cycle from the Invoices module and link it to this project to track recurring payments.
+                      Each billing period is invoiced as a draft for you to send.{" "}
+                      {viewProject.client_id ? (
+                        <a href={`/admin/clients/${viewProject.client_id}`} className="underline hover:text-foreground">
+                          Open the client record
+                        </a>
+                      ) : "Link a client to this project"}{" "}
+                      to see its periods, change the terms, or pause billing.
                     </p>
                   </div>
                 )}

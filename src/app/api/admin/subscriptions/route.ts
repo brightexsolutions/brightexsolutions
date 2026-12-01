@@ -18,6 +18,7 @@ const SubscriptionSchema = z.object({
   login_url: z.string().url().optional().or(z.literal("")),
   notes: z.string().max(500).trim().optional(),
   active: z.boolean().default(true),
+  bill_client: z.boolean().optional(),
 });
 
 export async function GET(request: NextRequest) {

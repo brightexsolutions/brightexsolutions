@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { Users, UserPlus, Pencil, Trash2, Loader2, PanelRightOpen, Copy, Share2, ClipboardCheck, Mail } from "lucide-react";
+import { Users, UserPlus, Pencil, Trash2, PanelRightOpen, Copy, Share2, ClipboardCheck, Mail, BookOpen } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { QuickClientPanel } from "@/components/admin/quick-client-panel";
 import { Card } from "@/components/ui/card";
 import { StatCard } from "@/components/admin/stat-card";
@@ -50,6 +51,7 @@ type Client = {
 
 export function ClientsPageClient() {
   const confirm = useConfirm();
+  const router = useRouter();
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [classFilter, setClassFilter] = useState("");
@@ -252,6 +254,11 @@ export function ClientsPageClient() {
   }
 
   const clientActions: RowAction<Record<string, unknown>>[] = [
+    {
+      label: "Open full record",
+      icon: <BookOpen size={13} />,
+      onClick: (row) => router.push(`/admin/clients/${String(row.id)}`),
+    },
     {
       label: "Quick view",
       icon: <PanelRightOpen size={13} />,

@@ -109,7 +109,7 @@ export async function POST(request: NextRequest) {
   if (paymentData.invoice_id) {
     const { data: invoice } = await supabase
       .from("invoices")
-      .select("total, client_id, invoice_number, clients(name, company, email), payments(amount)")
+      .select("total, client_id, invoice_number, retainer_period_start, clients(name, company, email), payments(amount)")
       .eq("id", paymentData.invoice_id)
       .single();
 
@@ -139,7 +139,9 @@ export async function POST(request: NextRequest) {
         amount: paymentData.amount,
         currency: "KES",
         date: paymentData.date ?? new Date().toISOString().split("T")[0],
-        category: "service_revenue",
+        // A retainer period's payment is retainer income, so Finance splits
+        // recurring revenue from project revenue without anyone recategorising.
+        category: invoice.retainer_period_start ? "retainer" : "service_revenue",
         tax_applicable: true,
       });
 

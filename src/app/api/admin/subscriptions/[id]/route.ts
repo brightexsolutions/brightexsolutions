@@ -18,6 +18,8 @@ const UpdateSchema = z.object({
   login_url: z.string().url().optional().or(z.literal("")),
   notes: z.string().max(500).trim().optional(),
   active: z.boolean().optional(),
+  // Draft a renewal invoice to the linked client ahead of each renewal.
+  bill_client: z.boolean().optional(),
 });
 
 // POST /api/admin/subscriptions/[id]/mark-paid is handled separately below
